@@ -1,5 +1,5 @@
-//! Non-secret settings: which profile to use by default, and each profile's
-//! Google account, folder and port. Kept in
+//! Non-secret settings: each profile's Google account, folder and port.
+//! There is no default profile: every command that uses a sign-in names one. Kept in
 //! `${XDG_CONFIG_HOME:-~/.config}/gconsole/config.json` (pk-cli-config).
 
 use std::collections::BTreeMap;
@@ -10,16 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::profile::{self, Profile};
 
-/// The profile used when none is named.
-pub const DEFAULT_PROFILE: &str = "default";
-
 /// The keys `config set` takes.
-pub const KEYS: &str = "default_profile, profiles.<name>.account, profiles.<name>.dir, profiles.<name>.port";
+pub const KEYS: &str = "profiles.<name>.account, profiles.<name>.dir, profiles.<name>.port";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_profile: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profiles: BTreeMap<String, ProfileConfig>,
 }
@@ -38,12 +33,43 @@ pub struct ProfileConfig {
 }
 
 impl Config {
-    /// The profile name to use: the flag (or `GCONSOLE_PROFILE`), else the
-    /// configured default, else `default`.
-    pub fn profile_name(&self, flag: Option<&str>) -> String {
-        flag.map(str::to_string)
-            .or_else(|| self.default_profile.clone())
-            .unwrap_or_else(|| DEFAULT_PROFILE.to_string())
+    /// The profile named by `--profile` (or `GCONSOLE_PROFILE`). There is
+    /// no default, and a lone profile is never picked: without one this is
+    /// a usage error listing the profiles there are.
+    pub fn require_profile(&self, flag: Option<&str>) -> Result<String, CliError> {
+        if let Some(name) = flag {
+            profile::check_name(name)?;
+            return Ok(name.to_string());
+        }
+        let known = self.known_profiles();
+        Err(CliError::Usage(if known.is_empty() {
+            "name a profile with --profile <NAME> (or GCONSOLE_PROFILE); none exists yet: \
+             `gconsole auth login --profile <NAME> --account <email>` makes one"
+                .to_string()
+        } else {
+            format!(
+                "name a profile with --profile <NAME> (or GCONSOLE_PROFILE); there is no default. Profiles: {}",
+                known.join(", ")
+            )
+        }))
+    }
+
+    /// The configured profiles, plus any profile folder under the default
+    /// root that the config does not name, sorted.
+    pub fn known_profiles(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.profiles.keys().cloned().collect();
+        if let Ok(root) = profile::default_root() {
+            if let Ok(entries) = std::fs::read_dir(root) {
+                for e in entries.flatten() {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    if e.path().is_dir() && profile::check_name(&n).is_ok() && !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
+            }
+        }
+        names.sort();
+        names
     }
 
     /// Resolve profile `name`: its folder (configured, or the default root's
@@ -65,11 +91,6 @@ impl Config {
 
     /// `config set <key> <value>`.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), CliError> {
-        if key == "default_profile" {
-            profile::check_name(value)?;
-            self.default_profile = Some(value.to_string());
-            return Ok(());
-        }
         let (name, field) = split_profile_key(key)?;
         let entry = self.profiles.entry(name.to_string()).or_default();
         match field {
@@ -96,10 +117,6 @@ impl Config {
 
     /// `config unset <key>`.
     pub fn unset(&mut self, key: &str) -> Result<(), CliError> {
-        if key == "default_profile" {
-            self.default_profile = None;
-            return Ok(());
-        }
         if let Some(name) = key.strip_prefix("profiles.").filter(|n| !n.contains('.')) {
             self.profiles.remove(name);
             return Ok(());
@@ -160,11 +177,10 @@ mod tests {
     #[test]
     fn set_and_unset() {
         let mut c = Config::default();
-        c.set("default_profile", "household").unwrap();
+        assert!(c.set("default_profile", "household").is_err());
         c.set("profiles.household.account", "owner@example.com").unwrap();
         c.set("profiles.household.port", "9555").unwrap();
-        assert_eq!(c.profile_name(None), "household");
-        assert_eq!(c.profile_name(Some("other")), "other");
+        assert_eq!(c.require_profile(Some("other")).unwrap(), "other");
         assert_eq!(c.account("household").as_deref(), Some("owner@example.com"));
         assert_eq!(c.profile("household").unwrap().port, 9555);
         c.unset("profiles.household.port").unwrap();
@@ -174,6 +190,24 @@ mod tests {
         assert!(c.set("nope", "x").is_err());
         assert!(c.set("profiles.household.port", "80").is_err());
         assert!(c.set("profiles.household.dir", "/tmp/p").is_err());
+    }
+
+    #[test]
+    fn a_lone_profile_is_never_picked() {
+        let mut c = Config::default();
+        c.set("profiles.household.account", "owner@example.com").unwrap();
+        match c.require_profile(None) {
+            Err(CliError::Usage(m)) => assert!(m.contains("household") && m.contains("--profile"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(c.require_profile(Some("../x")), Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn an_old_default_profile_key_is_ignored() {
+        let c: Config = serde_json::from_str(r#"{"default_profile":"household","profiles":{"household":{}}}"#).unwrap();
+        assert!(c.require_profile(None).is_err());
+        assert!(!serde_json::to_string(&c).unwrap().contains("default_profile"));
     }
 
     #[test]

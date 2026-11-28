@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::Ctx;
 use crate::chrome::{self, Running, State};
-use crate::profile;
+use crate::config::Config;
 
 /// Start the profile's Chrome and leave it running.
 pub fn start(ctx: &Ctx, focus: bool) -> Result<(), CliError> {
@@ -57,28 +57,15 @@ pub fn status(ctx: &Ctx) -> Result<(), CliError> {
 }
 
 /// The configured profiles, plus any profile folder under the default root
-/// that the config does not name.
-pub fn profiles(ctx: &Ctx) -> Result<(), CliError> {
-    let mut names: Vec<String> = ctx.cfg.profiles.keys().cloned().collect();
-    if let Ok(root) = profile::default_root() {
-        if let Ok(entries) = std::fs::read_dir(root) {
-            for e in entries.flatten() {
-                let n = e.file_name().to_string_lossy().to_string();
-                if e.path().is_dir() && profile::check_name(&n).is_ok() && !names.contains(&n) {
-                    names.push(n);
-                }
-            }
-        }
-    }
-    names.sort();
-    let default = ctx.cfg.profile_name(None);
+/// that the config does not name. Needs no profile of its own.
+pub fn profiles(json: bool, cfg: &Config) -> Result<(), CliError> {
     let mut rows: Vec<Value> = Vec::new();
-    for n in names {
+    for n in cfg.known_profiles() {
         let mut row = json!({ "name": n });
-        if let Some(a) = ctx.cfg.account(&n) {
+        if let Some(a) = cfg.account(&n) {
             row["account"] = json!(a);
         }
-        match ctx.cfg.profile(&n) {
+        match cfg.profile(&n) {
             Ok(p) => {
                 row["dir"] = json!(p.dir);
                 row["port"] = json!(p.port);
@@ -86,14 +73,8 @@ pub fn profiles(ctx: &Ctx) -> Result<(), CliError> {
             }
             Err(e) => row["problem"] = json!(e.message()),
         }
-        row["default"] = json!(n == default);
         rows.push(row);
     }
-    output::emit_list(
-        ctx.common.json,
-        "profile",
-        rows,
-        &["name", "account", "port", "default", "dir"],
-    );
+    output::emit_list(json, "profile", rows, &["name", "account", "port", "dir"]);
     Ok(())
 }

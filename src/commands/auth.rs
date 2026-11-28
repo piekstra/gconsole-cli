@@ -74,9 +74,6 @@ pub fn login(ctx: &mut Ctx, dir: Option<&Path>, wait: Duration, keep_open: bool)
 
     let entry = ctx.cfg.profiles.entry(name.clone()).or_default();
     entry.account = Some(account.clone());
-    if ctx.cfg.default_profile.is_none() && ctx.cfg.profiles.len() == 1 {
-        ctx.cfg.default_profile = Some(name.clone());
-    }
     ctx.store.save(&ctx.cfg)?;
 
     if keep_open {
@@ -167,9 +164,6 @@ pub fn logout(ctx: &mut Ctx, forget: bool, force: bool) -> Result<(), CliError> 
     }
     if forget {
         ctx.cfg.profiles.remove(&profile.name);
-        if ctx.cfg.default_profile.as_deref() == Some(profile.name.as_str()) {
-            ctx.cfg.default_profile = None;
-        }
         ctx.store.save(&ctx.cfg)?;
     }
     let payload = json!({ "profile": profile.name, "removed": removing, "forgotten": forget });

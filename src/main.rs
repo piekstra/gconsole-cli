@@ -27,7 +27,8 @@ struct Cli {
     #[command(flatten)]
     common: CommonArgs,
 
-    /// The Chrome profile (one per Google account) to use.
+    /// The Chrome profile (one per Google account) to use. Required by every
+    /// command that uses a sign-in; there is no default.
     #[arg(long, global = true, env = "GCONSOLE_PROFILE", value_name = "NAME")]
     profile: Option<String>,
 
@@ -352,10 +353,14 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         config::check_email(a)?;
     }
     let cfg: Config = store.load()?;
+    if let Command::Profiles(ProfilesCmd::List) = &cli.command {
+        return commands::browser::profiles(json, &cfg);
+    }
+    let profile_name = cfg.require_profile(profile)?;
     let mut ctx = Ctx {
         common: &cli.common,
         store: &store,
-        profile_name: cfg.profile_name(profile),
+        profile_name,
         account_flag: account,
         cfg,
     };
@@ -372,7 +377,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(&ctx, *focus),
         Command::Browser(BrowserCmd::Stop) => commands::browser::stop(&ctx),
         Command::Browser(BrowserCmd::Status) => commands::browser::status(&ctx),
-        Command::Profiles(ProfilesCmd::List) => commands::browser::profiles(&ctx),
         Command::Audience(AudienceCmd::Show(p)) => commands::audience::show(&ctx, &p.project),
         Command::Audience(AudienceCmd::Publish(a)) => commands::audience::set_status(
             &ctx,
@@ -413,7 +417,11 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Clients(ClientsCmd::Show(c)) => commands::clients::show(&ctx, &c.project.project, &c.client),
         Command::Clients(ClientsCmd::Origins(cmd)) => uris(&ctx, cmd, commands::clients::Field::Origins),
         Command::Clients(ClientsCmd::Redirects(cmd)) => uris(&ctx, cmd, commands::clients::Field::Redirects),
-        Command::Config(_) | Command::SelfUpdate(_) | Command::Completions { .. } | Command::Info => unreachable!(),
+        Command::Config(_)
+        | Command::SelfUpdate(_)
+        | Command::Completions { .. }
+        | Command::Info
+        | Command::Profiles(_) => unreachable!(),
     }
 }
 
