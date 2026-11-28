@@ -342,6 +342,16 @@ fn there_is_no_default_profile() {
         let m = v["error"]["message"].as_str().unwrap_or_default();
         assert!(m.contains("--profile") && m.contains("household"), "{args:?}: {m}");
     }
+    // A profile folder the config does not name is listed too.
+    std::fs::create_dir_all(dir.join("data/gconsole/profiles/onlyondisk")).unwrap();
+    let out = gconsole(&dir).args(["browser", "status", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let m = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(m.contains("household, onlyondisk"), "{m}");
+    let out = gconsole(&dir).args(["profiles", "list", "--json"]).output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["items"][1]["name"], "onlyondisk");
     // An empty GCONSOLE_PROFILE counts as unset.
     let out = gconsole(&dir)
         .env("GCONSOLE_PROFILE", "")

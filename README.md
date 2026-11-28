@@ -49,7 +49,8 @@ the CLI reads only the tab's address and reports signed in once the console load
 keeps the sign-in; Google may ask again after some days. `gconsole --profile work auth status` checks it.
 
 Profiles live in `~/.local/share/gconsole/profiles/<name>`, owner-only. A profile folder made by the
-google-cloud-console skill's `gcc.sh` can be used as is: `auth login --dir <folder>`. Both derive
+google-cloud-console skill's `gcc.sh` can be used as is:
+`auth login --profile <name> --dir <folder> --account <email>`. Both derive
 the same DevTools port from the folder's path. Temporary folders (`/tmp`, `/var/folders`,
 `$TMPDIR`) and paths with spaces are refused.
 

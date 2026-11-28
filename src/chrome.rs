@@ -136,12 +136,12 @@ fn unusable(profile: &Profile, state: &State) -> CliError {
             profile.port, profile.name
         )),
         State::ElsewhereOpen(Some(p)) => CliError::Other(format!(
-            "profile {}'s Chrome is already running on port {p}: close it (gconsole browser stop), then try again",
-            profile.name
+            "profile {n}'s Chrome is already running on port {p}: close it (gconsole browser stop --profile {n}), then try again",
+            n = profile.name
         )),
         State::ElsewhereOpen(None) => CliError::Other(format!(
-            "profile {}'s Chrome is open without a DevTools port: close that window (or run gconsole browser stop), then try again",
-            profile.name
+            "profile {n}'s Chrome is open without a DevTools port: close that window (or run gconsole browser stop --profile {n}), then try again",
+            n = profile.name
         )),
         State::Ours | State::Stopped => CliError::Other("unexpected Chrome state".into()),
     }
