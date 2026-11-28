@@ -61,10 +61,12 @@ smoke: build
 	@./target/debug/$(BIN) info >/dev/null
 	@./target/debug/$(BIN) completions bash >/dev/null
 	@mkdir -p $(SMOKE) && find $(SMOKE) -mindepth 1 -delete
-	@$(HERMETIC) ./target/debug/$(BIN) auth status --offline --json >/dev/null
-	@$(HERMETIC) ./target/debug/$(BIN) test-users list --project demo-project-1 --json >/dev/null 2>&1; \
+	@$(HERMETIC) ./target/debug/$(BIN) auth status --offline --json >/dev/null 2>&1; \
+		test $$? -eq 2 || { echo "smoke: a command without --profile is not exit 2"; exit 1; }
+	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke auth status --offline --json >/dev/null
+	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke test-users list --project demo-project-1 --json >/dev/null 2>&1; \
 		test $$? -eq 3 || { echo "smoke: test-users list without a sign-in is not exit 3"; exit 1; }
-	@$(HERMETIC) ./target/debug/$(BIN) audience publish --project demo-project-1 --force --json >/dev/null 2>&1; \
+	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke audience publish --project demo-project-1 --force --json >/dev/null 2>&1; \
 		test $$? -eq 6 || { echo "smoke: publish without --owner-approved is not exit 6"; exit 1; }
 	@for c in $(SMOKE_COMMANDS); do \
 		./target/debug/$(BIN) $$c --help >/dev/null || exit 1; done

@@ -1,7 +1,7 @@
 [package]
 name = "gconsole-cli"
 description = "Unofficial CLI for Google Cloud console settings that have no public API: the OAuth consent screen, test users, and OAuth clients' origins and redirect URIs, through a Chrome profile its owner signs in to. Not affiliated with or endorsed by Google."
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.85"
 license = "AGPL-3.0-only"

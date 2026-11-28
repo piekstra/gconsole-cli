@@ -46,22 +46,23 @@ gconsole auth login --profile work --account owner@example.com
 
 A Chrome window opens on Google's sign-in. The owner signs in there (password and second step);
 the CLI reads only the tab's address and reports signed in once the console loads. The profile
-keeps the sign-in; Google may ask again after some days. `gconsole auth status` checks it.
+keeps the sign-in; Google may ask again after some days. `gconsole --profile work auth status` checks it.
 
 Profiles live in `~/.local/share/gconsole/profiles/<name>`, owner-only. A profile folder made by the
-google-cloud-console skill's `gcc.sh` can be used as is: `auth login --dir <folder>`. Both derive
+google-cloud-console skill's `gcc.sh` can be used as is:
+`auth login --profile <name> --dir <folder> --account <email>`. Both derive
 the same DevTools port from the folder's path. Temporary folders (`/tmp`, `/var/folders`,
 `$TMPDIR`) and paths with spaces are refused.
 
 ## Use
 
 ```sh
-gconsole test-users list --project demo-project-1
-gconsole test-users add --project demo-project-1 someone@example.com --dry-run
-gconsole test-users add --project demo-project-1 someone@example.com --force
-gconsole audience show --project demo-project-1 --json
-gconsole clients list --project demo-project-1
-gconsole clients redirects add --project demo-project-1 1234-demo https://app.example.com/callback --force
+gconsole --profile work test-users list --project demo-project-1
+gconsole --profile work test-users add --project demo-project-1 someone@example.com --dry-run
+gconsole --profile work test-users add --project demo-project-1 someone@example.com --force
+gconsole --profile work audience show --project demo-project-1 --json
+gconsole --profile work clients list --project demo-project-1
+gconsole --profile work clients redirects add --project demo-project-1 1234-demo https://app.example.com/callback --force
 ```
 
 - `--json` on every command: one JSON document on stdout, tagged `"schema": "<name>/v1"`.
@@ -77,7 +78,10 @@ gconsole clients redirects add --project demo-project-1 1234-demo https://app.ex
 - The project's consent screen must exist: run the console's "Get started" once (it asks the owner
   to accept Google's API Services User Data Policy). Without it the commands exit 4.
 - A client change can take 5 minutes to a few hours to apply at Google.
-- `--profile` (or `GCONSOLE_PROFILE`), `--account` (`GCONSOLE_ACCOUNT`) and `--project`
+- `--profile` (or `GCONSOLE_PROFILE`) is required by every command that uses a sign-in. There is
+  no default profile, and a lone profile is never picked: without one the command exits 2 and
+  lists the profiles there are. `profiles list`, `config`, `info` and `completions` need none.
+- `--account` (`GCONSOLE_ACCOUNT`, default: the account recorded at sign-in) and `--project`
   (`GCONSOLE_PROJECT`) select what to act on.
 
 Not covered: creating an OAuth client (Google shows its new secret in the dialog after Create, and
@@ -88,8 +92,8 @@ the CLI never handles a secret) and changing scopes or branding (read only).
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 2 | usage: a bad address, origin or URI, an unknown flag |
-| 3 | not signed in: run `gconsole auth login` |
+| 2 | usage: no `--profile`, a bad address, origin or URI, an unknown flag |
+| 3 | not signed in: run `gconsole auth login --profile <name>` |
 | 4 | not found: the project, or no client matches |
 | 5 | the console refused, or a write did not read back |
 | 6 | confirmation required: `--force`, or `--owner-approved` for publishing |

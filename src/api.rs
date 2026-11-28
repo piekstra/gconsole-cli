@@ -471,7 +471,10 @@ pub fn test_users(c: &mut Console, project: &str) -> Result<Vec<String>, CliErro
         return Err(
             CliError::NotFound(format!("{project} is in production, where Google keeps no test users"))
                 .because(IN_PRODUCTION)
-                .with_remedy("test users apply only while the app is in Testing (`gconsole audience show`)"),
+                .with_remedy(format!(
+                    "test users apply only while the app is in Testing (`gconsole audience show --profile {} --project {project}`)",
+                    c.running.profile.name
+                )),
         );
     }
     let number = project_number(c, project)?;
@@ -566,9 +569,10 @@ pub fn set_published(c: &mut Console, project: &str, published: bool) -> Result<
         if op.get("done").and_then(Value::as_bool) == Some(true) {
             return operation_ok(&op, &what).map_err(|e| {
                 if published {
-                    e.with_remedy(
-                        "the console allows publishing only once Branding is complete; compare `gconsole branding show` with the console's Branding page",
-                    )
+                    e.with_remedy(format!(
+                        "the console allows publishing only once Branding is complete; compare `gconsole branding show --profile {} --project {project}` with the console's Branding page",
+                        c.running.profile.name
+                    ))
                 } else {
                     e
                 }
