@@ -1,0 +1,22 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "setTrustedUserList": {
+            "trustedUserList": {
+              "userAccount": [
+                "tester.two@example.com",
+                "tester.one@example.com"
+              ]
+            }
+          }
+        },
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

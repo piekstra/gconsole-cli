@@ -1,0 +1,393 @@
+//! The profile's Chrome: found by its exact `--user-data-dir=` argument,
+//! started with a window and a loopback DevTools port, and stopped.
+//!
+//! A window and never `--headless`: headless Chrome on macOS uses a stand-in
+//! keychain, cannot decrypt the profile's saved cookies, and the account
+//! looks signed out. Real Chrome and not Playwright's Chromium, which Google
+//! often refuses to sign in.
+//!
+//! The DevTools port has no authentication: while it is open, any process on
+//! this machine can drive the signed-in account. So a command that starts
+//! Chrome stops it when it is done ([`Running`]), Ctrl-C included, and only
+//! `browser start` or `auth login --keep-open` leave it running.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use pk_cli_core::CliError;
+use serde_json::json;
+
+use crate::cdp::{self, Cdp};
+use crate::profile::Profile;
+
+/// How long a start waits for the debug port.
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a stop waits for Chrome to quit by itself, and again after
+/// SIGTERM.
+const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What is on the profile's port and in its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// This profile's Chrome listens on the profile's port.
+    Ours,
+    /// No Chrome runs on this profile, and the port is free.
+    Stopped,
+    /// Something other than this profile's Chrome holds the port.
+    PortTaken,
+    /// This profile's Chrome runs, on another port (`Some`) or with none.
+    ElsewhereOpen(Option<u16>),
+}
+
+/// The Chrome binary: `GCONSOLE_CHROME`, else Google Chrome where it is
+/// usually installed.
+pub fn binary() -> Result<PathBuf, CliError> {
+    if let Some(p) = std::env::var_os("GCONSOLE_CHROME").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        let app = "Google Chrome.app/Contents/MacOS/Google Chrome";
+        candidates.push(Path::new("/Applications").join(app));
+        if let Some(home) = std::env::var_os("HOME") {
+            candidates.push(Path::new(&home).join("Applications").join(app));
+        }
+    } else {
+        for dir in std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+            .unwrap_or_default()
+        {
+            for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] {
+                candidates.push(dir.join(name));
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| CliError::Other("Google Chrome is not installed (or set GCONSOLE_CHROME to its binary)".into()))
+}
+
+/// The pids of Chrome processes started on exactly this profile: an
+/// argument equal to `--user-data-dir=<dir>`, so a profile whose path only
+/// begins with this one is not matched.
+pub fn profile_pids(dir: &Path) -> Vec<u32> {
+    let out = match Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return Vec::new(),
+    };
+    pids_in_ps(&String::from_utf8_lossy(&out.stdout), dir)
+}
+
+/// [`profile_pids`] over `ps -axo pid=,command=` output.
+pub fn pids_in_ps(ps: &str, dir: &Path) -> Vec<u32> {
+    let want = format!("--user-data-dir={}", dir.display());
+    let own = std::process::id();
+    ps.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid: u32 = words.next()?.parse().ok()?;
+            (pid != own && words.any(|w| w == want)).then_some(pid)
+        })
+        .collect()
+}
+
+/// The pid listening on `port` on this machine, if any.
+fn listener_pid(port: u16) -> Option<u32> {
+    let out = Command::new("lsof")
+        .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next()?.trim().parse().ok()
+}
+
+/// The `--remote-debugging-port=` one of `pids` was started with.
+fn debug_port_of(pids: &[u32]) -> Option<u16> {
+    let list = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let out = Command::new("ps").args(["-o", "command=", "-p", &list]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("--remote-debugging-port=")?.parse().ok())
+}
+
+/// What runs on the profile and its port now.
+pub fn state(profile: &Profile) -> State {
+    let pids = profile_pids(&profile.dir);
+    match listener_pid(profile.port) {
+        Some(pid) if pids.contains(&pid) => State::Ours,
+        Some(_) => State::PortTaken,
+        None if pids.is_empty() => State::Stopped,
+        None => State::ElsewhereOpen(debug_port_of(&pids)),
+    }
+}
+
+/// The error for a state a command cannot use.
+fn unusable(profile: &Profile, state: &State) -> CliError {
+    match state {
+        State::PortTaken => CliError::Other(format!(
+            "port {} is held by something other than profile {}'s Chrome",
+            profile.port, profile.name
+        )),
+        State::ElsewhereOpen(Some(p)) => CliError::Other(format!(
+            "profile {}'s Chrome is already running on port {p}: close it (gconsole browser stop), then try again",
+            profile.name
+        )),
+        State::ElsewhereOpen(None) => CliError::Other(format!(
+            "profile {}'s Chrome is open without a DevTools port: close that window (or run gconsole browser stop), then try again",
+            profile.name
+        )),
+        State::Ours | State::Stopped => CliError::Other("unexpected Chrome state".into()),
+    }
+}
+
+/// The profile whose Chrome this process started, for the Ctrl-C handler.
+static STARTED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Stop Chrome on Ctrl-C if this process started it, then exit 130.
+pub fn install_interrupt_handler() {
+    let _ = ctrlc::set_handler(|| {
+        if let Ok(guard) = STARTED.lock() {
+            if let Some(dir) = guard.as_ref() {
+                signal_all(&profile_pids(dir), Signal::Term);
+            }
+        }
+        eprintln!("interrupted");
+        std::process::exit(130);
+    });
+}
+
+/// Start the profile's Chrome. `focus` brings the window forward (for the
+/// owner's sign-in); otherwise it opens behind the current app.
+pub fn start(profile: &Profile, focus: bool) -> Result<(), CliError> {
+    match state(profile) {
+        State::Ours => return Ok(()),
+        State::Stopped => {}
+        other => return Err(unusable(profile, &other)),
+    }
+    profile.ensure()?;
+    let bin = binary()?;
+    let args = [
+        format!("--user-data-dir={}", profile.dir.display()),
+        format!("--remote-debugging-port={}", profile.port),
+        "--remote-debugging-address=127.0.0.1".to_string(),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+        "about:blank".to_string(),
+    ];
+    spawn(&bin, &args, focus)?;
+    let deadline = Instant::now() + START_TIMEOUT;
+    while Instant::now() < deadline {
+        if cdp::version(profile.port).is_some() && state(profile) == State::Ours {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Err(CliError::Upstream(format!(
+        "Chrome did not open its DevTools port {} within {}s",
+        profile.port,
+        START_TIMEOUT.as_secs()
+    )))
+}
+
+/// Launch Chrome detached from this process, so it outlives a command that
+/// keeps it open. On macOS through `open -n`, which with `-g` leaves the
+/// window behind the current app.
+fn spawn(bin: &Path, args: &[String], focus: bool) -> Result<(), CliError> {
+    let bundle = bin.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
+    let mut cmd = match bundle {
+        Some(app) if cfg!(target_os = "macos") => {
+            let mut c = Command::new("open");
+            c.arg("-n");
+            if !focus {
+                c.arg("-g");
+            }
+            c.arg("-a").arg(app).arg("--args").args(args);
+            c
+        }
+        _ => {
+            let mut c = Command::new(bin);
+            c.args(args);
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                // SAFETY: setsid is async-signal-safe and touches no memory of
+                // this process.
+                unsafe {
+                    c.pre_exec(|| {
+                        libc::setsid();
+                        Ok(())
+                    });
+                }
+            }
+            c
+        }
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| CliError::Other(format!("starting Chrome ({}): {e}", bin.display())))?;
+    if bundle.is_some() && cfg!(target_os = "macos") {
+        // `open` returns once Launch Services has the request.
+        let _ = child.wait();
+    }
+    Ok(())
+}
+
+/// Stop every Chrome of this profile, on whatever port it runs: ask it to
+/// quit over the debug port (so it writes its cookies), then SIGTERM, then
+/// SIGKILL. Returns whether anything was running.
+pub fn stop(profile: &Profile) -> Result<bool, CliError> {
+    let pids = profile_pids(&profile.dir);
+    if pids.is_empty() {
+        return Ok(false);
+    }
+    if state(profile) == State::Ours {
+        if let Ok(mut cdp) = Cdp::connect(profile.port) {
+            let _ = cdp.call(None, "Browser.close", json!({}), Duration::from_secs(2));
+        }
+        if wait_gone(&profile.dir, QUIT_TIMEOUT) {
+            return Ok(true);
+        }
+    }
+    signal_all(&profile_pids(&profile.dir), Signal::Term);
+    if wait_gone(&profile.dir, QUIT_TIMEOUT) {
+        return Ok(true);
+    }
+    signal_all(&profile_pids(&profile.dir), Signal::Kill);
+    if wait_gone(&profile.dir, QUIT_TIMEOUT) {
+        return Ok(true);
+    }
+    let left = profile_pids(&profile.dir);
+    Err(CliError::Other(format!(
+        "profile {}'s Chrome is still running (pids {left:?})",
+        profile.name
+    )))
+}
+
+fn wait_gone(dir: &Path, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if profile_pids(dir).is_empty() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+enum Signal {
+    Term,
+    Kill,
+}
+
+fn signal_all(pids: &[u32], signal: Signal) {
+    #[cfg(unix)]
+    for &pid in pids {
+        let sig = match signal {
+            Signal::Term => libc::SIGTERM,
+            Signal::Kill => libc::SIGKILL,
+        };
+        // SAFETY: kill has no memory preconditions; a pid that has exited
+        // only makes it fail.
+        unsafe {
+            libc::kill(pid as libc::pid_t, sig);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pids, signal);
+    }
+}
+
+/// The profile's Chrome for one command: started here (and stopped on drop)
+/// when it was not running, or the one already running, which is left
+/// alone.
+pub struct Running {
+    pub profile: Profile,
+    started_here: bool,
+    keep: bool,
+}
+
+impl Running {
+    /// Use the profile's running Chrome, or start one in the background.
+    pub fn ensure(profile: &Profile) -> Result<Running, CliError> {
+        Running::ensure_with(profile, false)
+    }
+
+    /// As [`Running::ensure`], with the window brought forward if it starts.
+    pub fn ensure_with(profile: &Profile, focus: bool) -> Result<Running, CliError> {
+        let s = state(profile);
+        let started_here = match s {
+            State::Ours => false,
+            State::Stopped => {
+                if let Ok(mut g) = STARTED.lock() {
+                    *g = Some(profile.dir.clone());
+                }
+                start(profile, focus)?;
+                true
+            }
+            other => return Err(unusable(profile, &other)),
+        };
+        Ok(Running {
+            profile: profile.clone(),
+            started_here,
+            keep: false,
+        })
+    }
+
+    /// Leave Chrome running when this guard drops.
+    pub fn keep_open(&mut self) {
+        self.keep = true;
+        if let Ok(mut g) = STARTED.lock() {
+            *g = None;
+        }
+    }
+
+    pub fn started_here(&self) -> bool {
+        self.started_here
+    }
+
+    pub fn port(&self) -> u16 {
+        self.profile.port
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self.started_here && !self.keep {
+            if let Err(e) = stop(&self.profile) {
+                eprintln!("warning: {e}");
+            }
+            if let Ok(mut g) = STARTED.lock() {
+                *g = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ps_match_is_exact() {
+        let dir = Path::new("/Users/someone/.local/share/gconsole/profiles/test");
+        let ps = "\
+  101 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/Users/someone/.local/share/gconsole/profiles/test --remote-debugging-port=9478
+  102 /Applications/Google Chrome.app/Contents/Frameworks/Helper --type=renderer --user-data-dir=/Users/someone/.local/share/gconsole/profiles/test
+  103 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/Users/someone/.local/share/gconsole/profiles/test2
+  104 awk --user-data-dir=/Users/someone/.local/share/gconsole/profiles/testing
+  105 /usr/bin/other
+";
+        assert_eq!(pids_in_ps(ps, dir), vec![101, 102]);
+    }
+}

@@ -1,0 +1,24 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "updateBrandInfo": {
+            "name": "operations/flow/00000000-0000-4000-8000-000000000001",
+            "done": false,
+            "result": "resultNotSet",
+            "error": {
+              "code": 0,
+              "message": "",
+              "details": []
+            }
+          }
+        },
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

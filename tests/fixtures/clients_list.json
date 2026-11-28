@@ -1,0 +1,24 @@
+{
+  "clients": [
+    {
+      "clientId": "123456-demo0web0client.apps.googleusercontent.com",
+      "redirectUris": [
+        "https://demo.example.org/callback"
+      ],
+      "postMessageOrigins": [
+        "https://demo.example.org"
+      ],
+      "type": "WEB",
+      "authType": "SHARED_SECRET",
+      "creationTime": "2026-01-01T00:00:00.000Z",
+      "displayName": "Demo web client"
+    },
+    {
+      "clientId": "123456-demo0desktop.apps.googleusercontent.com",
+      "type": "NATIVE_DESKTOP",
+      "authType": "SHARED_SECRET",
+      "creationTime": "2026-01-02T00:00:00.000Z",
+      "displayName": "Demo desktop client"
+    }
+  ]
+}

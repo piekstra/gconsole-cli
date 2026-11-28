@@ -1,0 +1,32 @@
+[
+  {
+    "results": [
+      {
+        "errors": [
+          {
+            "message": "Requested entity was not found.",
+            "extensions": {
+              "status": {
+                "code": 5,
+                "message": "Requested entity was not found.",
+                "details": [
+                  {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "QUERY_SIGNATURE_NOT_FOUND",
+                    "domain": "cloudconsole-pa.googleapis.com",
+                    "metadata": {
+                      "signature": "[\"2/invented\"]"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

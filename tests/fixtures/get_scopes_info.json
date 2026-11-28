@@ -1,0 +1,36 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "getScopesInfo": {
+            "matchingScopes": [
+              {
+                "scopeCode": 202,
+                "riskLevel": "LOW",
+                "userDataCategory": "OTHER",
+                "apiTitle": "",
+                "developerCode": "https://www.googleapis.com/auth/userinfo.email",
+                "description": "See your primary Google Account email address"
+              },
+              {
+                "scopeCode": 9315,
+                "riskLevel": "LOW",
+                "userDataCategory": "OTHER",
+                "apiTitle": "",
+                "developerCode": "openid",
+                "description": "Associate you with your personal info on Google"
+              }
+            ],
+            "invalidScopeCodes": [],
+            "invalidDeveloperCodes": []
+          }
+        },
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

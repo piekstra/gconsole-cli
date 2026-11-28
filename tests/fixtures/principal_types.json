@@ -1,0 +1,24 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "principalInfos": [
+            {
+              "principalName": "tester.one@example.com",
+              "legacyType": 2
+            },
+            {
+              "principalName": "nobody@example.net",
+              "legacyType": 0
+            }
+          ]
+        },
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

@@ -1,0 +1,91 @@
+# The console's requests
+
+Google publishes no API for these settings. gconsole makes the requests the Cloud console's own
+pages make, from a console tab in the profile's Chrome. Each was observed on 2026-11-28 by
+recording the console's traffic while doing the same thing by hand on a project made for testing.
+Values below are invented.
+
+## How a request is made
+
+`src/call.js` runs inside the console tab and makes one request with the page's session:
+
+| Part | Value |
+|---|---|
+| Cookies | the browser's own (`credentials: "include"`) |
+| `Authorization` | `SAPISIDHASH <ts>_<sha1("<ts> <SAPISID> https://console.cloud.google.com")>`, repeated as `SAPISID1PHASH` and `SAPISID3PHASH` with the same hash |
+| `X-Goog-AuthUser` | the page's `authuser` (the console rewrites an address there to the account's index) |
+| `key` query parameter | the console's public API key, read from the page's own earlier requests to `*.clients6.google.com` |
+
+Only the status and the parsed body come back, with every key matching `/secret/i` removed and any
+value shaped like a client secret replaced.
+
+**Trap:** an `X-Origin` header makes Google answer 400 "Origin doesn't match Host for XD3". The
+console sends none.
+
+## REST
+
+| What | Request |
+|---|---|
+| Project number | `GET https://cloudresourcemanager.clients6.google.com/v1/projects/<id>` → `projectNumber`. A project that does not exist answers 403, like one the account cannot see. |
+| OAuth clients | `GET https://clientauthconfig.clients6.google.com/v1/clients?projectNumber=<n>&readMask=client_id,redirect_uris,post_message_origins,type,auth_type,creation_time,display_name&returnDisabledClients=false` → `{clients: [...]}`, `{}` when there are none |
+| One client | `GET .../v1/clients/lookup_key/client/<client id>?readMask=...` |
+| Origins and redirect URIs | `PUT .../v1/clients/<client id>/mask` with `{"redirectUriMask": {"operation": "REPLACE", "redirectUris": [...]}, "postMessageOriginMask": {"operation": "REPLACE", "postMessageOrigins": [...]}}`; answers the whole client |
+
+JavaScript origins are `postMessageOrigins`. A client's answers carry `clientSecrets` even under a
+`readMask` that does not name it; `call.js` removes it, and `Client` reads named fields only.
+Creating a client is `POST .../v1/clients` and answers with the new secret, which is why gconsole
+does not create clients.
+
+## GraphQL
+
+The consent screen goes through persisted GraphQL queries:
+
+```
+POST https://cloudconsole-pa.clients6.google.com/v3/entityServices/<Service>/schemas/<SCHEMA>:batchGraphql?prettyPrint=false
+{"querySignature": "2/...", "operationName": "<Name>", "variables": {...}}
+→ [{"results": [{"data": {...}, "errors": [...]}], "responseContext": {...}}]
+```
+
+The page also sends a `requestContext`; Google answers the same without it. Errors come with HTTP
+200, in `results[0].errors[0].extensions.status.code` (a google.rpc code).
+
+| Operation | Service | Variables | Answer |
+|---|---|---|---|
+| `GetBrandInfo` | OAuth | `projectNumber` (string) | `getBrandInfo`: `isBrandConfigured`, `brand {displayName, supportEmail, homePageUrl, privacyPolicyUrls, termsOfServiceUrls}`, `brandPolicy {publishState: TESTING\|PRODUCTION, visibility: EXTERNAL\|INTERNAL, developerEmails, unreviewedConfig {scopes, domains}, approvedConfig {scopes, domains}}` |
+| `GetTrustedUserList` | OAuth | `projectNumber` | `getTrustedUserList.userAccount: [email]` |
+| `SetTrustedUserList` | OAuth | `projectNumber`, `trustedUserList: [email]` (the whole list) | the stored list |
+| `PrincipalTypes` | IAM | `names: [email]` | `principalInfos [{principalName, legacyType}]`; `legacyType` 0 is no Google account |
+| `GetScopesInfo` | OAuth | `request.scopeInputs: [{scopeCode}]` | `getScopesInfo.matchingScopes [{scopeCode, developerCode, riskLevel: LOW\|SENSITIVE\|RESTRICTED, description}]` |
+| `UpdateBrandInfo` | OAuth | `request {projectNumber, updateBrandPolicyRequest {projectNumber, publishState}}` | a long-running operation `{name, done, error}` |
+| `GetOperation` | Operations | `name` | `getOperation {done, result: response\|error, error {code, message}}` |
+
+Services: OAuth is `OauthEntityService/schemas/OAUTH_GRAPHQL`, IAM is
+`IamEntityService/schemas/IAM_GRAPHQL`, Operations is
+`OperationsEntityService/schemas/OPERATIONS_GRAPHQL`. `src/api.rs` holds each operation's signature.
+
+### Signatures
+
+A signature is the hash of the operation's query text and changes when Google changes the query.
+An unknown one is answered with reason `QUERY_SIGNATURE_NOT_FOUND`; a request with no signature
+needs a query whose signature Google already knows, so query text alone is refused ("Signature is
+not valid"). The console's scripts on `www.gstatic.com/_/mss/` (the `OauthMicroUi` module) carry
+every query as `query Name(...) @Signature(bytes: "2/...") {...}`. On `QUERY_SIGNATURE_NOT_FOUND`,
+gconsole reads the current signature from the scripts the tab loaded (`src/signatures.js`) and
+retries once.
+
+## Traps
+
+- **Test users must be Google accounts.** The console checks each address with `PrincipalTypes`
+  before saving and refuses `legacyType` 0: plus-addresses and addresses at domains without Google
+  accounts are refused. gconsole makes the same check before writing (exit 2).
+- **In production there are no test users.** `GetTrustedUserList` answers code 3 (invalid
+  argument). The list comes back unchanged on returning to Testing.
+- **Publishing is refused until Branding is complete.** The page disables the button; the request
+  itself starts an operation that ends with code 3 and no message. `UpdateBrandInfo` reports
+  `done: false` either way, so the outcome is only in `GetOperation`.
+- **The consent screen may not exist.** A project that never ran the console's "Get started"
+  answers `isBrandConfigured: false` and brand id `0`; gconsole reports not found (exit 4).
+- **Authorized domains follow the clients.** Adding an origin on a new domain adds that domain to
+  `unreviewedConfig.domains`.
+- **Client changes take time.** The console says a client change can take 5 minutes to a few hours
+  to apply.

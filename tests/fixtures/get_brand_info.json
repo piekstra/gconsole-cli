@@ -1,0 +1,92 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "getBrandInfo": {
+            "isBrandConfigured": true,
+            "personalModeDisplayEmail": "",
+            "brand": {
+              "brandId": "123456",
+              "displayName": "Demo App",
+              "supportEmail": "support@example.com",
+              "iconUrl": "",
+              "homePageUrl": "https://demo.example.org",
+              "privacyPolicyUrls": [
+                "https://demo.example.org/privacy"
+              ],
+              "termsOfServiceUrls": [],
+              "brandState": {
+                "brandSetup": "COMPLETED"
+              },
+              "verifiedBrand": {
+                "displayName": {
+                  "value": ""
+                },
+                "supportEmail": {
+                  "value": ""
+                },
+                "storedIconUrl": {
+                  "value": ""
+                },
+                "homePageUrl": {
+                  "value": ""
+                },
+                "privacyPolicyUrl": {
+                  "value": ""
+                },
+                "termsOfServiceUrl": {
+                  "value": ""
+                }
+              }
+            },
+            "brandPolicy": {
+              "publishState": "TESTING",
+              "visibility": "EXTERNAL",
+              "verificationState": "UNVERIFIED",
+              "caseState": "CASE_STATE_UNSPECIFIED",
+              "developerEmails": [
+                "owner@example.com"
+              ],
+              "unreviewedConfig": {
+                "scopes": [
+                  202,
+                  9315
+                ],
+                "domains": [
+                  "example.org"
+                ],
+                "appCategories": []
+              },
+              "approvedConfig": {
+                "scopes": [],
+                "domains": [],
+                "appCategories": []
+              },
+              "reviewContext": {
+                "scopeJustification": [],
+                "videoLink": "",
+                "additionalInfo": "",
+                "additionalInfoLinks": [],
+                "googleContacts": []
+              },
+              "reverifyInfo": [],
+              "securityBundleClaims": []
+            },
+            "reviewStages": [],
+            "verificationInfo": {
+              "verificationRequirements": [],
+              "verificationDisplayStatus": "VERIFICATION_NOT_REQUIRED",
+              "securityAssessmentState": "SECURITY_ASSESSMENT_STATE_UNSPECIFIED",
+              "securityAssessmentDeadline": "1970-01-01T00:00:00Z"
+            }
+          }
+        },
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

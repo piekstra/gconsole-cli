@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+.DS_Store
+
+# Never commit a capture of the real console: no HAR files, raw responses or
+# screenshots. Fixtures are invented (tests/fixtures/README.md).
+/captures
+*.har
+*.raw.json
+*.png

@@ -1,0 +1,42 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "getOperation": {
+            "name": "operations/flow/00000000-0000-4000-8000-000000000001",
+            "metadata": {
+              "@type": "type.googleapis.com/com.google.cloud.clientapi.flows.api.FlowMetadataProto",
+              "code": "DONE",
+              "description": {
+                "descriptionKey": "updateBrandInfo"
+              },
+              "flowType": "OAUTH_GRAPHQL-Mutation-updateBrandInfo",
+              "hideFromListOperations": true
+            },
+            "done": true,
+            "result": "error",
+            "error": {
+              "code": 3,
+              "message": "",
+              "details": [
+                {
+                  "@type": "type.googleapis.com/developers.console.operations.OperationErrorDetails",
+                  "status": {
+                    "errorSpace": "generic",
+                    "errorCode": 3,
+                    "httpStatus": 400
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

@@ -1,0 +1,100 @@
+# gconsole
+
+Unofficial; not affiliated with or endorsed by Google.
+
+A command line for the Google Cloud console settings that have no public API:
+
+| Setting (Google Auth Platform) | Commands |
+|---|---|
+| Test users (Audience) | `test-users list`, `test-users add`, `test-users remove` |
+| User type, publishing status, test-user cap (Audience) | `audience show`, `audience publish`, `audience unpublish` |
+| Scopes (Data access) | `scopes list` |
+| App name, support email, links (Branding) | `branding show` |
+| OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
+
+Projects, enabled APIs, IAM and billing have public APIs: use `gcloud` for those.
+
+## How it works
+
+Google refuses scripted sign-ins, so the owner signs in once, in a dedicated Chrome profile: real
+Chrome, with a window and a DevTools port on 127.0.0.1. Each command then opens a background tab on
+the console in that profile and makes the same requests the console's own pages make, from inside
+the page. The session stays in Chrome: the CLI never reads a cookie or a token, and the page
+removes every secret field from an answer before the CLI sees it. Every write is read back, and a
+write that does not show in the read-back fails (exit 5).
+
+Chrome is started for the command and stopped when it ends, because its DevTools port has no
+authentication: while it runs, any process on the machine can drive the signed-in account.
+
+Not headless: headless Chrome on macOS cannot decrypt the profile's saved cookies, and the account
+looks signed out.
+
+## Install
+
+```sh
+git clone https://github.com/piekstra/gconsole-cli && cd gconsole-cli && make install
+```
+
+Needs Google Chrome (`/Applications/Google Chrome.app` on macOS, or `GCONSOLE_CHROME` naming the
+binary). macOS and Linux.
+
+## Sign in
+
+```sh
+gconsole auth login --profile work --account owner@example.com
+```
+
+A Chrome window opens on Google's sign-in. The owner signs in there (password and second step);
+the CLI reads only the tab's address and reports signed in once the console loads. The profile
+keeps the sign-in; Google may ask again after some days. `gconsole auth status` checks it.
+
+Profiles live in `~/.local/share/gconsole/profiles/<name>`, owner-only. A profile folder made by the
+google-cloud-console skill's `gcc.sh` can be used as is: `auth login --dir <folder>`. Both derive
+the same DevTools port from the folder's path. Temporary folders (`/tmp`, `/var/folders`,
+`$TMPDIR`) and paths with spaces are refused.
+
+## Use
+
+```sh
+gconsole test-users list --project demo-project-1
+gconsole test-users add --project demo-project-1 someone@example.com --dry-run
+gconsole test-users add --project demo-project-1 someone@example.com --force
+gconsole audience show --project demo-project-1 --json
+gconsole clients list --project demo-project-1
+gconsole clients redirects add --project demo-project-1 1234-demo https://app.example.com/callback --force
+```
+
+- `--json` on every command: one JSON document on stdout, tagged `"schema": "<name>/v1"`.
+- Writes take `--dry-run` (show the change, send nothing) and `--force` (skip the prompt;
+  required without a terminal, otherwise exit 6).
+- Publishing status is the project owner's decision: `audience publish` and `unpublish` exit 6
+  unless `--owner-approved` is given.
+- A test user must be a Google Account, Google Workspace or Cloud Identity account; other
+  addresses are refused before anything is written (exit 2). In production Google keeps no test
+  users, and the list returns unchanged on going back to Testing.
+- Google accepts publishing only once Branding is complete (home page and privacy policy on an
+  authorized domain).
+- The project's consent screen must exist: run the console's "Get started" once (it asks the owner
+  to accept Google's API Services User Data Policy). Without it the commands exit 4.
+- A client change can take 5 minutes to a few hours to apply at Google.
+- `--profile` (or `GCONSOLE_PROFILE`), `--account` (`GCONSOLE_ACCOUNT`) and `--project`
+  (`GCONSOLE_PROJECT`) select what to act on.
+
+Not covered: creating an OAuth client (Google shows its new secret in the dialog after Create, and
+the CLI never handles a secret) and changing scopes or branding (read only).
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 2 | usage: a bad address, origin or URI, an unknown flag |
+| 3 | not signed in: run `gconsole auth login` |
+| 4 | not found: the project, or no client matches |
+| 5 | the console refused, or a write did not read back |
+| 6 | confirmation required: `--force`, or `--owner-approved` for publishing |
+
+## License
+
+Copyright (C) 2026 Caleb Piekstra. Licensed under the GNU Affero General Public License, version 3
+only (AGPL-3.0-only); see LICENSE.

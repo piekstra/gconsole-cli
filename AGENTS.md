@@ -1,0 +1,51 @@
+# AGENTS.md
+
+gconsole is a piekstra-family Rust CLI (cli-common, `piekstra-cli/1`) for the Google Cloud console
+settings that have no public API. Unofficial; not affiliated with Google.
+
+## Layout
+
+| File | What it owns |
+|---|---|
+| `src/main.rs` | the clap tree and dispatch |
+| `src/commands/*.rs` | one module per noun |
+| `src/api.rs` | the console's internal requests and the records read out of their answers |
+| `src/console.rs`, `src/call.js`, `src/signatures.js` | the signed-in console tab, the page script that makes one request, and the one that reads GraphQL query signatures from the console's scripts |
+| `src/page.rs`, `src/cdp.rs` | a tab over the DevTools protocol, and the protocol client |
+| `src/chrome.rs` | finding, starting and stopping the profile's Chrome |
+| `src/profile.rs` | profile folders, their rules and their DevTools port |
+| `src/plan.rs` | what a write changes, and the checks on addresses, origins and URIs |
+| `docs/api.md` | every request, how it was observed, and the traps |
+
+## Rules
+
+- **Never read, print, store or pass a client secret, cookie or token.** Requests run inside the
+  page (`call.js`), which removes every key matching `/secret/i` and any value shaped like a
+  client secret before returning. Records in `api.rs` are built from named fields only.
+- **Never poll anything that can raise a dialog.** The sign-in wait reads only the tab's address
+  at the browser level (`Target.getTargetInfo`), never the page.
+- **Chrome is open only while working.** A command that starts Chrome stops it on exit, Ctrl-C
+  included (`chrome::Running`). Only `browser start` and `auth login --keep-open` leave it running.
+- **Never headless** (headless Chrome on macOS cannot decrypt the profile's cookies).
+- **Profiles**: no temporary folders, no spaces, owner-only, never a symlink; the port is
+  `9400 + cksum(path) % 500`, the same as the google-cloud-console skill's `gcc.sh`.
+- **Writes**: `--dry-run` and `--force`; the confirmation gate runs before Chrome starts; every
+  write is read back and fails (exit 5) when the read-back does not show it.
+- **Publishing status is the owner's decision**: refused without `--owner-approved`.
+- **Creating an OAuth client is out of scope**: Google returns its secret.
+- **No personal data in the repository**: fixtures are invented (`tests/fixtures/README.md`), and
+  `tests/no_personal_data.rs` scans every tracked file.
+- **Tests are offline**: no test starts Chrome (`GCONSOLE_CHROME=/nonexistent/chrome`) or reaches
+  Google.
+
+## Testing against the live console
+
+Use a Cloud project made for the purpose, never a real app's. Dogfood through the installed binary
+(`make install`) across every command, `--json` and the error paths, then record what changed in
+`docs/api.md`.
+
+## Shipping
+
+`make verify` is the gate (fmt-check, clippy, tests, smoke) and CI runs the same. Run `ppr check`
+before every push, review with `cr` (`cr-direct-review`), merge on `piekstra-dev`'s approval.
+Release by pushing a signed annotated tag `vX.Y.Z` matching `Cargo.toml`.

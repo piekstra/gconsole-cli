@@ -1,0 +1,24 @@
+{
+  "clientId": "123456-demo0web0client.apps.googleusercontent.com",
+  "projectNumber": "123456",
+  "brandId": "123456",
+  "redirectUris": [
+    "https://demo.example.org/callback"
+  ],
+  "postMessageOrigins": [
+    "https://demo.example.org",
+    "https://www.demo.example.org"
+  ],
+  "type": "WEB",
+  "authType": "SHARED_SECRET",
+  "updateTime": "2026-01-03T00:00:00.000000Z",
+  "creationTime": "2026-01-01T00:00:00.000Z",
+  "displayName": "Demo web client",
+  "threeLeggedOauth": "ENABLED",
+  "domainWideDelegation": "DELEGATION_ENABLED",
+  "adminState": {
+    "updateTime": "1970-01-01T00:00:00Z"
+  },
+  "assertionMatchExistingGrant": "MATCH_GRANT_DISABLED",
+  "consistencyToken": "2026-01-03T00:00:00.000000Z"
+}

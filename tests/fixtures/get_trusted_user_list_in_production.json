@@ -1,0 +1,30 @@
+[
+  {
+    "results": [
+      {
+        "data": {
+          "getTrustedUserList": null
+        },
+        "errors": [
+          {
+            "message": "Request contains an invalid argument.",
+            "errorType": "DATA_FETCHING_EXCEPTION",
+            "path": [
+              "getTrustedUserList"
+            ],
+            "extensions": {
+              "status": {
+                "code": 3,
+                "message": "Request contains an invalid argument."
+              }
+            }
+          }
+        ],
+        "path": []
+      }
+    ],
+    "responseContext": {
+      "eti": "invented"
+    }
+  }
+]

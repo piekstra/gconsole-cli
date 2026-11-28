@@ -1,0 +1,43 @@
+[package]
+name = "gconsole-cli"
+description = "Unofficial CLI for Google Cloud console settings that have no public API: the OAuth consent screen, test users, and OAuth clients' origins and redirect URIs, through a Chrome profile its owner signs in to. Not affiliated with or endorsed by Google."
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+repository = "https://github.com/piekstra/gconsole-cli"
+authors = ["piekstra"]
+publish = false
+
+[lib]
+name = "gconsole"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gconsole"
+path = "src/main.rs"
+
+[dependencies]
+pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
+pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
+pk-cli-selfupdate = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# The DevTools websocket on Chrome's loopback port: plain ws://, no TLS. The
+# pin cli-common's pk-cli-browser carries.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+ctrlc = "3.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "z"
