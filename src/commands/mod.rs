@@ -3,6 +3,7 @@
 
 pub mod audience;
 pub mod auth;
+pub mod branding;
 pub mod browser;
 pub mod clients;
 pub mod test_users;

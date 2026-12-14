@@ -104,6 +104,60 @@ pub fn check_redirect(uri: &str) -> Result<(), CliError> {
     check_scheme(scheme, host_of(authority)).map_err(|why| CliError::Usage(format!("redirect URI {uri:?}: {why}")))
 }
 
+/// A consent-screen link (home page, privacy policy, terms of service):
+/// an absolute `https://` URL with a host, no spaces and no fragment.
+pub fn check_link(what: &str, url: &str) -> Result<(), CliError> {
+    let bad = |why: &str| Err(CliError::Usage(format!("{what} {url:?}: {why}")));
+    let Some(rest) = url.strip_prefix("https://") else {
+        return bad("give an absolute https:// URL, e.g. https://app.example.com/privacy");
+    };
+    if url.contains(char::is_whitespace) || url.contains('#') {
+        return bad("a link cannot have spaces or a fragment (#)");
+    }
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    let host = host_of(authority);
+    if host.is_empty() || authority.contains('@') || !host.contains('.') {
+        return bad("give a host name, e.g. https://app.example.com/");
+    }
+    Ok(())
+}
+
+/// The host of a link `check_link` accepted, lowercase.
+pub fn link_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    host_of(rest.split(['/', '?']).next().unwrap_or("")).to_ascii_lowercase()
+}
+
+/// An authorized domain: a host name such as `example.com` or
+/// `app.example.github.io`, with no scheme, path, port or wildcard.
+pub fn check_domain(domain: &str) -> Result<(), CliError> {
+    let bad = |why: &str| Err(CliError::Usage(format!("authorized domain {domain:?}: {why}")));
+    if domain.contains("://") || domain.contains(['/', ':', '*', '@', '?', '#']) {
+        return bad("give the domain alone, e.g. example.com: no scheme, path, port or wildcard");
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return bad("a domain has at least two labels, e.g. example.com");
+    }
+    for l in &labels {
+        if l.is_empty()
+            || l.len() > 63
+            || l.starts_with('-')
+            || l.ends_with('-')
+            || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return bad("each label is letters, digits and inner hyphens");
+        }
+    }
+    Ok(())
+}
+
+/// Whether `host` is `domain` or under it.
+pub fn under_domain(host: &str, domain: &str) -> bool {
+    let (host, domain) = (host.to_ascii_lowercase(), domain.to_ascii_lowercase());
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
 fn host_of(authority: &str) -> &str {
     if let Some(rest) = authority.strip_prefix('[') {
         return rest.split(']').next().unwrap_or("");
@@ -184,6 +238,52 @@ mod tests {
             "https://",
         ] {
             assert!(check_origin(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn links() {
+        for ok in [
+            "https://app.example.com",
+            "https://app.example.com/",
+            "https://app.example.github.io/app/privacy.html",
+            "https://app.example.com:8443/terms?lang=en",
+        ] {
+            assert!(check_link("home page", ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "app.example.com",
+            "http://app.example.com",
+            "https://",
+            "https://localhost/",
+            "https://app.example.com/a b",
+            "https://app.example.com/#top",
+            "https://user@app.example.com/",
+        ] {
+            assert!(check_link("home page", bad).is_err(), "{bad}");
+        }
+        assert_eq!(link_host("https://App.Example.com:8443/x"), "app.example.com");
+        assert!(under_domain("app.example.com", "example.com"));
+        assert!(under_domain("example.com", "Example.com"));
+        assert!(!under_domain("badexample.com", "example.com"));
+    }
+
+    #[test]
+    fn domains() {
+        for ok in ["example.com", "app.example.github.io", "a-b.example.org"] {
+            assert!(check_domain(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "example",
+            "https://example.com",
+            "example.com/",
+            "example.com:443",
+            "*.example.com",
+            "-a.example.com",
+            "a..example.com",
+            "ex ample.com",
+        ] {
+            assert!(check_domain(bad).is_err(), "{bad}");
         }
     }
 
