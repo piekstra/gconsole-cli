@@ -10,12 +10,19 @@ use predicates::prelude::*;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-/// A fresh folder under target/ for one test's config and data.
-fn sandbox() -> PathBuf {
+/// A fresh folder under target/ for one test's config and data, with no profile.
+fn empty_sandbox() -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("surface-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// [`empty_sandbox`] with the profile `p`, signed in nowhere.
+fn sandbox() -> PathBuf {
+    let dir = empty_sandbox();
+    gconsole(&dir).args(["profiles", "add", "p"]).assert().success();
     dir
 }
 
@@ -24,7 +31,8 @@ const P: [&str; 2] = ["--profile", "p"];
 
 fn gconsole(dir: &Path) -> Command {
     let mut c = Command::cargo_bin("gconsole").unwrap();
-    c.env("XDG_CONFIG_HOME", dir.join("config"))
+    c.env("HOME", dir.join("home"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_DATA_HOME", dir.join("data"))
         .env("GCONSOLE_CHROME", "/nonexistent/chrome")
         .env_remove("GCONSOLE_PROFILE")
@@ -328,25 +336,59 @@ fn offline_status_of_a_new_profile() {
 fn config_round_trip() {
     let dir = sandbox();
     gconsole(&dir)
-        .args(["config", "set", "profiles.household.account", "owner@example.com"])
+        .args(P)
+        .args(["config", "set", "account", "owner@example.com"])
         .assert()
         .success();
+    let out = gconsole(&dir)
+        .args(P)
+        .args(["config", "show", "--json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["schema"], "config-profile/v1", "{v}");
+    assert_eq!(v["settings"]["account"], "owner@example.com", "{v}");
+    assert_eq!(v["profile"], "p");
+    assert!(v["computed"]["port"].is_u64(), "{v}");
     let out = gconsole(&dir).args(["config", "show", "--json"]).output().unwrap();
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["profiles"]["household"]["account"], "owner@example.com");
-    let out = gconsole(&dir).args(["profiles", "list", "--json"]).output().unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["items"][0]["name"], "household");
-    assert_eq!(v["items"][0].get("default"), None);
+    assert_eq!(v["profiles"]["p"]["account"], "owner@example.com", "{v}");
     gconsole(&dir)
-        .args(["config", "unset", "profiles.household"])
+        .args(P)
+        .args(["config", "unset", "account"])
         .assert()
         .success();
+    // A key of 0.1 names the form that replaced it.
+    let out = gconsole(&dir)
+        .args(["config", "set", "profiles.p.account", "owner@example.com", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let out = gconsole(&dir)
+        .args(P)
+        .args(["config", "set", "profiles.p.account", "owner@example.com", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("gconsole --profile p config set account"), "{said}");
+    for (args, way) in [
+        (
+            &["config", "unset", "profiles.p.account"][..],
+            "gconsole --profile p config unset account",
+        ),
+        (&["config", "unset", "profiles.p"], "gconsole profiles remove p"),
+    ] {
+        let out = gconsole(&dir).args(args).arg("--json").output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains(way), "{said}");
+    }
 }
 
 #[test]
 fn there_is_no_default_profile() {
-    let dir = sandbox();
+    let dir = empty_sandbox();
     gconsole(&dir)
         .args(["config", "set", "default_profile", "household"])
         .assert()
@@ -357,12 +399,23 @@ fn there_is_no_default_profile() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stdout).contains("auth login --profile"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("profiles add"));
+    // A profile not added is not one, also for auth login.
+    let out = gconsole(&dir)
+        .args([
+            "--profile",
+            "household",
+            "--account",
+            "owner@example.com",
+            "auth",
+            "login",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
     // A lone configured profile is still not picked: it is listed.
-    gconsole(&dir)
-        .args(["config", "set", "profiles.household.account", "owner@example.com"])
-        .assert()
-        .success();
+    gconsole(&dir).args(["profiles", "add", "household"]).assert().success();
     for args in [
         &["audience", "show", "--project", "demo-project-1"][..],
         &[
@@ -378,6 +431,7 @@ fn there_is_no_default_profile() {
         &["auth", "logout", "--force"],
         &["browser", "status"],
         &["browser", "stop"],
+        &["config", "set", "account", "owner@example.com"],
     ] {
         let out = gconsole(&dir).args(args).arg("--json").output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -385,33 +439,171 @@ fn there_is_no_default_profile() {
         let m = v["error"]["message"].as_str().unwrap_or_default();
         assert!(m.contains("--profile") && m.contains("household"), "{args:?}: {m}");
     }
-    // A profile folder the config does not name is listed too.
-    std::fs::create_dir_all(dir.join("data/gconsole/profiles/onlyondisk")).unwrap();
-    let out = gconsole(&dir).args(["browser", "status", "--json"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let m = v["error"]["message"].as_str().unwrap_or_default();
-    assert!(m.contains("household, onlyondisk"), "{m}");
-    let out = gconsole(&dir).args(["profiles", "list", "--json"]).output().unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["items"][1]["name"], "onlyondisk");
-    // An empty GCONSOLE_PROFILE counts as unset.
+    // No variable names a profile, an account or a project.
+    for (var, value) in [
+        ("GCONSOLE_PROFILE", "household"),
+        ("GCONSOLE_ACCOUNT", "owner@example.com"),
+        ("GCONSOLE_PROJECT", "demo-project-1"),
+    ] {
+        let out = gconsole(&dir)
+            .env(var, value)
+            .args(["browser", "status", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{var}");
+    }
     let out = gconsole(&dir)
-        .env("GCONSOLE_PROFILE", "")
-        .args(["browser", "status", "--json"])
+        .env("GCONSOLE_PROJECT", "demo-project-1")
+        .args(["--profile", "household", "audience", "show", "--json"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
-    // The env var names it as the flag does.
-    gconsole(&dir)
-        .env("GCONSOLE_PROFILE", "household")
-        .args(["browser", "status", "--json"])
-        .assert()
-        .success();
-    // Commands that use no sign-in need no profile.
-    for args in [&["profiles", "list"][..], &["config", "show"], &["info"]] {
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--project"));
+    // Commands that use no sign-in need no profile, and take none.
+    for args in [
+        &["profiles", "list"][..],
+        &["config", "show"],
+        &["config", "path"],
+        &["info"],
+    ] {
         gconsole(&dir).args(args).assert().success();
     }
+    for args in [&["profiles", "list"][..], &["config", "path"], &["info"]] {
+        gconsole(&dir)
+            .args(["--profile", "household"])
+            .args(args)
+            .assert()
+            .code(2);
+    }
+}
+
+/// The project a command acts on: `--project`, else the profile's setting; neither is
+/// exit 2 before Chrome.
+#[test]
+fn the_project_comes_from_the_flag_or_the_profile() {
+    let dir = sandbox();
+    let out = gconsole(&dir)
+        .args(P)
+        .args(["scopes", "list", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("config set project"));
+    // `branding set` too, before Chrome or Google.
+    let out = gconsole(&dir)
+        .args(P)
+        .args(["branding", "set", "--app-name", "Demo", "--force", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("config set project"));
+    let out = gconsole(&dir)
+        .args([
+            "branding",
+            "set",
+            "--project",
+            "demo-project-1",
+            "--app-name",
+            "Demo",
+            "--force",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--profile"));
+    gconsole(&dir)
+        .args(P)
+        .args(["config", "set", "project", "demo-project-1"])
+        .assert()
+        .success();
+    // Past the project: no sign-in now.
+    let out = gconsole(&dir)
+        .args(P)
+        .args(["scopes", "list", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+}
+
+fn root(dir: &Path) -> PathBuf {
+    dir.join("data/gconsole/profiles")
+}
+
+/// A Chrome folder that looks signed in.
+fn chrome_folder(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    std::fs::write(path.join("Local State"), "{}").unwrap();
+}
+
+/// A folder under the root that no profile names is kept by every command but
+/// `profiles leftovers --remove`; `profiles add` of its name takes it over, sign-in kept.
+#[test]
+fn an_unnamed_chrome_folder_is_kept_or_taken_over() {
+    let dir = empty_sandbox();
+    chrome_folder(&root(&dir).join("onlyondisk"));
+    chrome_folder(&root(&dir).join("brand"));
+    gconsole(&dir).args(["profiles", "add", "other"]).assert().success();
+    gconsole(&dir)
+        .args(["profiles", "remove", "other", "--force"])
+        .assert()
+        .success();
+    let out = gconsole(&dir)
+        .args(["profiles", "leftovers", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(said.contains("onlyondisk") && said.contains("brand"), "{said}");
+    assert!(root(&dir).join("onlyondisk").is_dir() && root(&dir).join("brand").is_dir());
+
+    // `profiles add brand` takes the folder over and says so.
+    let out = gconsole(&dir).args(["profiles", "add", "brand"]).output().unwrap();
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is kept"));
+    let out = gconsole(&dir)
+        .args(["--profile", "brand", "auth", "status", "--offline", "--json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["browser_profile"], true, "{v}");
+    assert!(v["dir"].as_str().unwrap().ends_with("/brand"), "{v}");
+    let out = gconsole(&dir)
+        .args(["profiles", "leftovers", "--json"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(!said.contains("\"brand\""), "{said}");
+
+    // Only `leftovers --remove` deletes one.
+    gconsole(&dir)
+        .args(["profiles", "leftovers", "--remove", "onlyondisk", "--force"])
+        .assert()
+        .success();
+    assert!(!root(&dir).join("onlyondisk").exists());
+}
+
+/// A rename moves no folder; a removal deletes the profile's own.
+#[test]
+fn a_rename_keeps_the_folder_and_a_removal_deletes_it() {
+    let dir = sandbox();
+    let folder = |name: &str| {
+        let out = gconsole(&dir)
+            .args(["--profile", name, "auth", "status", "--offline", "--json"])
+            .output()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        PathBuf::from(v["dir"].as_str().unwrap())
+    };
+    let before = folder("p");
+    chrome_folder(&before);
+    gconsole(&dir).args(["profiles", "rename", "p", "q"]).assert().success();
+    assert_eq!(folder("q"), before);
+    gconsole(&dir)
+        .args(["profiles", "remove", "q", "--force"])
+        .assert()
+        .success();
+    assert!(!before.exists());
 }
 
 #[test]
@@ -441,4 +633,121 @@ fn browser_status_reads_without_starting() {
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["state"], "stopped");
+}
+
+/// A 0.1 profile whose name cli-common does not take is renamed to its lowercase form on
+/// the first run, keeping its folder and sign-in, and the config reads for every command.
+#[test]
+fn a_0_1_name_with_capitals_or_a_dot_is_renamed_and_keeps_its_folder() {
+    let dir = empty_sandbox();
+    let config = dir.join("config/gconsole");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("config.json"),
+        r#"{"profiles":{"Household":{"account":"owner@example.com"},"me.work":{"port":"not a port"},"plain":{"account":"other@example.com"}}}"#,
+    )
+    .unwrap();
+    chrome_folder(&root(&dir).join("Household"));
+    // Commands that only read the config rename nothing and say what the next one will.
+    let before = std::fs::read_to_string(config.join("config.json")).unwrap();
+    for args in [&["config", "show", "--json"][..], &["config", "path"]] {
+        let out = gconsole(&dir).args(args).arg("--quiet").output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            said.contains("`Household` is renamed `household` by the next command"),
+            "{said}"
+        );
+    }
+    let out = gconsole(&dir).args(["config", "show", "--json"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Household"));
+    // One profile, by its name in the file or its new one, from the file as it is.
+    for name in ["Household", "household"] {
+        let out = gconsole(&dir)
+            .args(["--profile", name, "config", "show", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stdout));
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["schema"], "config-profile/v1", "{v}");
+        // The normal path's shape, with the name to pass from now on.
+        assert_eq!(v["profile"], "household", "{v}");
+        assert_eq!(v["settings"]["account"], "owner@example.com", "{v}");
+        assert!(v["computed"]["dir"].as_str().unwrap().ends_with("/Household"), "{v}");
+        assert!(v["computed"]["port"].is_u64(), "{v}");
+        assert!(v["note"].as_str().unwrap().contains("renamed `household`"), "{v}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("renamed `household` by the next command"), "{said}");
+    }
+    // An ordinary profile beside them is shown as ever, with no rename said of it.
+    let out = gconsole(&dir)
+        .args(["--profile", "plain", "config", "show", "--json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["profile"], "plain", "{v}");
+    assert_eq!(v["settings"]["account"], "other@example.com", "{v}");
+    assert!(v["computed"]["dir"].as_str().unwrap().ends_with("/plain"), "{v}");
+    assert!(v.get("note").is_none() && v.get("problem").is_none(), "{v}");
+    // Settings that do not read are the problem, in the same shape.
+    let out = gconsole(&dir)
+        .args(["--profile", "me-work", "config", "show", "--json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["schema"], "config-profile/v1", "{v}");
+    assert_eq!(v["profile"], "me-work", "{v}");
+    assert!(v["problem"].as_str().unwrap().contains("do not read"), "{v}");
+    assert_eq!(std::fs::read_to_string(config.join("config.json")).unwrap(), before);
+    // The note stays with --quiet: every caller must pass the new name.
+    let out = gconsole(&dir)
+        .args(["--quiet", "profiles", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(said.contains("`Household` is now `household`"), "{said}");
+    assert!(said.contains("`me.work` is now `me-work`"), "{said}");
+    let list = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(list.contains("household") && list.contains("me-work"), "{list}");
+    let out = gconsole(&dir)
+        .args(["--profile", "household", "auth", "status", "--offline", "--json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["dir"].as_str().unwrap().ends_with("/Household"), "{v}");
+    assert_eq!(v["browser_profile"], true, "{v}");
+    assert_eq!(v["username"], "owner@example.com", "{v}");
+    // Said once: the next run reads the config as it is.
+    let out = gconsole(&dir).args(["profiles", "list"]).output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("is now"));
+}
+
+/// A folder a profile names stays its own even when it fails its checks: leftovers
+/// neither lists nor removes it.
+#[cfg(unix)]
+#[test]
+fn a_profiles_folder_that_fails_its_checks_is_no_leftover() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = sandbox();
+    let loose = root(&dir).join("loose");
+    chrome_folder(&loose);
+    std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o700)).unwrap();
+    gconsole(&dir)
+        .args(P)
+        .args(["config", "set", "dir", loose.to_str().unwrap()])
+        .assert()
+        .success();
+    std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = gconsole(&dir)
+        .args(["profiles", "leftovers", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("loose"));
+    gconsole(&dir)
+        .args(["profiles", "leftovers", "--remove", "loose", "--force"])
+        .assert()
+        .failure();
+    assert!(loose.join("Local State").exists());
 }

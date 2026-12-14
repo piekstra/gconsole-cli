@@ -2,12 +2,17 @@
 
 ## What gconsole holds
 
-- **A Chrome profile per Google account** (`~/.local/share/gconsole/profiles/<name>`, mode 0700):
-  Chrome's own store of the account's cookies, encrypted at rest by Chrome (on macOS with the
-  "Chrome Safe Storage" keychain key). gconsole never reads a cookie out of it. `auth logout`
-  removes it.
-- **A config file** (`~/.config/gconsole/config.json`): profile names, the Google account address
-  of each, folders and ports. No secret.
+- **A Chrome profile per Google account** (`~/.local/share/gconsole/profiles/<storage name>`,
+  mode 0700): Chrome's own store of the account's cookies, encrypted at rest by Chrome (on macOS
+  with the "Chrome Safe Storage" keychain key). gconsole never reads a cookie out of it. `auth
+  logout` and `profiles remove` delete it; a folder no profile names is deleted only by
+  `profiles leftovers --remove`.
+- **A config file** (`~/.config/gconsole/config.json`): profile names and storage names, and per
+  profile the Google account address, Cloud project, folder and port. No secret.
+
+Which account and which project a command acts on come from its own flags and the named
+profile's settings: no environment variable picks a profile, an account or a project, so a
+variable nobody sees cannot point a write at another account's project.
 
 gconsole stores no token and reads nothing from the keychain itself.
 

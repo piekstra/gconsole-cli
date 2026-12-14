@@ -5,13 +5,16 @@ use std::time::Duration;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
+use pk_cli_config::profile::command::{run_without_adopt, ProfilesWithoutAdopt};
+use pk_cli_config::profile::ProfileArg;
 use pk_cli_config::ConfigStore;
 use pk_cli_core::info::{AuthInfo, CliInfo};
 use pk_cli_core::{output, CliError, CommonArgs};
 use pk_cli_selfupdate::{SelfUpdateArgs, Updater};
 
 use gconsole::commands::{self, Ctx};
-use gconsole::config::{self, Config};
+use gconsole::config::{project_id, Config, ProfileConfig};
+use gconsole::host::Host;
 
 const BIN: &str = "gconsole";
 const REPO: &str = "piekstra/gconsole-cli";
@@ -27,14 +30,12 @@ struct Cli {
     #[command(flatten)]
     common: CommonArgs,
 
-    /// The Chrome profile (one per Google account) to use. Required by every
-    /// command that uses a sign-in; there is no default.
-    #[arg(long, global = true, env = "GCONSOLE_PROFILE", value_name = "NAME")]
-    profile: Option<String>,
+    #[command(flatten)]
+    profile: ProfileArg,
 
     /// The Google account to act as (`authuser`); defaults to the one
     /// recorded for the profile at sign-in.
-    #[arg(short, long, global = true, env = "GCONSOLE_ACCOUNT", value_name = "EMAIL")]
+    #[arg(short, long, global = true, value_name = "EMAIL")]
     account: Option<String>,
 
     /// Override the config file location.
@@ -54,9 +55,10 @@ enum Command {
     /// Start, stop or inspect the profile's Chrome.
     #[command(subcommand)]
     Browser(BrowserCmd),
-    /// List the configured profiles.
+    /// The profiles, one per Google account: list, add, rename, remove, leftovers.
+    /// `--profile` picks one for a command.
     #[command(subcommand)]
-    Profiles(ProfilesCmd),
+    Profiles(ProfilesWithoutAdopt),
     /// The app's audience: user type, publishing status, test-user cap.
     #[command(subcommand)]
     Audience(AudienceCmd),
@@ -98,9 +100,10 @@ enum AuthCmd {
         offline: bool,
     },
     /// Stop the profile's Chrome and remove its folder, which signs it out;
-    /// --forget also removes its configuration.
+    /// --forget also clears its settings.
     Logout {
-        /// Also remove the profile's account and folder from the config.
+        /// Also clear the profile's settings (account, project, dir, port); the profile
+        /// stays added until `profiles remove`.
         #[arg(long)]
         forget: bool,
         /// Skip the confirmation prompt (required when non-interactive).
@@ -137,33 +140,11 @@ enum BrowserCmd {
     Status,
 }
 
-#[derive(Subcommand, Debug)]
-enum ProfilesCmd {
-    /// The configured profiles, their accounts, folders and ports.
-    #[command(visible_alias = "ls")]
-    List,
-}
-
 #[derive(clap::Args, Debug)]
 struct ProjectArg {
-    /// The Cloud project id.
-    #[arg(long, env = "GCONSOLE_PROJECT", value_name = "ID", value_parser = project_id)]
-    project: String,
-}
-
-/// A Cloud project id: 6 to 30 lowercase letters, digits and hyphens,
-/// starting with a letter and not ending with a hyphen.
-fn project_id(s: &str) -> Result<String, String> {
-    let ok = (6..=30).contains(&s.len())
-        && s.starts_with(|c: char| c.is_ascii_lowercase())
-        && !s.ends_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-    if ok {
-        Ok(s.to_string())
-    } else {
-        Err("a project id is 6 to 30 lowercase letters, digits and hyphens, starting with a letter (the id, not the name or number)".into())
-    }
+    /// The Cloud project id; the profile's `project` setting when not given.
+    #[arg(long, value_name = "ID", value_parser = project_id)]
+    project: Option<String>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -319,11 +300,11 @@ struct UrisArgs {
 enum ConfigCmd {
     /// Print the resolved config file path.
     Path,
-    /// Show the effective configuration.
+    /// Show a profile's settings (--profile), or the whole file.
     Show,
-    /// Set a config key.
+    /// Set one of the profile's keys (account, project, dir, port).
     Set { key: String, value: String },
-    /// Remove a config key.
+    /// Remove one of the profile's keys.
     Unset { key: String },
 }
 
@@ -338,8 +319,43 @@ fn main() {
 fn run(cli: &Cli) -> Result<(), CliError> {
     let store = ConfigStore::new(BIN).with_override(cli.config.clone());
     let json = cli.common.json;
+    let free = match &cli.command {
+        Command::SelfUpdate(_) => Some("self-update"),
+        Command::Completions { .. } => Some("completions"),
+        Command::Info => Some("info"),
+        _ => None,
+    };
+    if let (Some(_), Some(command)) = (&cli.profile.profile, free) {
+        return Err(CliError::Usage(format!(
+            "`{BIN} {command}` acts on no profile, so it takes no --profile"
+        )));
+    }
+    // A profile of 0.2 or earlier whose name cli-common does not take would leave the config
+    // unreadable: it is renamed first, folder kept, and said, also with --quiet, since
+    // every caller must then pass the new name. `config path|show` only read: they rename
+    // nothing and say what the next command will.
     match &cli.command {
-        Command::Config(cmd) => return config_cmd(json, cmd, &store),
+        Command::Completions { .. } | Command::Info | Command::SelfUpdate(_) => {}
+        Command::Config(ConfigCmd::Path | ConfigCmd::Show) => {
+            for (old, new) in gconsole::config::old_names(&store)? {
+                eprintln!(
+                    "profile `{old}` is renamed `{new}` by the next command that uses the \
+                     config: gconsole takes lowercase names only; its Chrome folder and sign-in \
+                     stay"
+                );
+            }
+        }
+        _ => {
+            for (old, new) in gconsole::config::rename_old_names(&store)? {
+                eprintln!(
+                    "profile `{old}` is now `{new}`: gconsole takes lowercase names only; its \
+                     Chrome folder and sign-in stay"
+                );
+            }
+        }
+    }
+    match &cli.command {
+        Command::Config(cmd) => return config_cmd(cli, cmd, &store),
         Command::SelfUpdate(args) => {
             return Updater {
                 repo: REPO.into(),
@@ -361,7 +377,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                 AuthInfo {
                     required: true,
                     method: "browser-session".into(),
-                    login_hint: Some(format!("{BIN} auth login --profile <name> --account <email>")),
+                    login_hint: Some(format!("{BIN} --profile <NAME> auth login --account <EMAIL>")),
                 },
                 &[
                     "audience",
@@ -380,17 +396,16 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         _ => {}
     }
 
-    // An empty GCONSOLE_ACCOUNT or GCONSOLE_PROFILE counts as unset.
+    if let Command::Profiles(cmd) = &cli.command {
+        return profiles(cli, cmd, &store);
+    }
     let account = cli.account.clone().filter(|a| !a.is_empty());
-    let profile = cli.profile.as_deref().filter(|p| !p.is_empty());
     if let Some(a) = &account {
-        config::check_email(a)?;
+        gconsole::config::check_email(a)?;
     }
     let cfg: Config = store.load()?;
-    if let Command::Profiles(ProfilesCmd::List) = &cli.command {
-        return commands::browser::profiles(json, &cfg);
-    }
-    let profile_name = cfg.require_profile(profile)?;
+    // First, before Chrome or Google: every command from here on uses a sign-in.
+    let profile_name = cli.profile.require_without_adopt(&cfg.profiles, BIN)?;
     let mut ctx = Ctx {
         common: &cli.common,
         store: &store,
@@ -398,58 +413,57 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         account_flag: account,
         cfg,
     };
+    let ctx = &mut ctx;
+    let project = |p: &ProjectArg| ctx_project(ctx, p);
 
     match &cli.command {
-        Command::Auth(AuthCmd::Login(a)) => commands::auth::login(
-            &mut ctx,
-            a.dir.as_deref(),
-            Duration::from_secs(a.wait * 60),
-            a.keep_open,
-        ),
-        Command::Auth(AuthCmd::Status { offline }) => commands::auth::status(&ctx, *offline),
-        Command::Auth(AuthCmd::Logout { forget, force }) => commands::auth::logout(&mut ctx, *forget, *force),
-        Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(&ctx, *focus),
-        Command::Browser(BrowserCmd::Stop) => commands::browser::stop(&ctx),
-        Command::Browser(BrowserCmd::Status) => commands::browser::status(&ctx),
-        Command::Audience(AudienceCmd::Show(p)) => commands::audience::show(&ctx, &p.project),
+        Command::Auth(AuthCmd::Login(a)) => {
+            commands::auth::login(ctx, a.dir.as_deref(), Duration::from_secs(a.wait * 60), a.keep_open)
+        }
+        Command::Auth(AuthCmd::Status { offline }) => commands::auth::status(ctx, *offline),
+        Command::Auth(AuthCmd::Logout { forget, force }) => commands::auth::logout(ctx, *forget, *force),
+        Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(ctx, *focus),
+        Command::Browser(BrowserCmd::Stop) => commands::browser::stop(ctx),
+        Command::Browser(BrowserCmd::Status) => commands::browser::status(ctx),
+        Command::Audience(AudienceCmd::Show(p)) => commands::audience::show(ctx, &project(p)?),
         Command::Audience(AudienceCmd::Publish(a)) => commands::audience::set_status(
-            &ctx,
-            &a.project.project,
+            ctx,
+            &project(&a.project)?,
             true,
             a.owner_approved,
             a.write.dry_run,
             a.write.force,
         ),
         Command::Audience(AudienceCmd::Unpublish(a)) => commands::audience::set_status(
-            &ctx,
-            &a.project.project,
+            ctx,
+            &project(&a.project)?,
             false,
             a.owner_approved,
             a.write.dry_run,
             a.write.force,
         ),
-        Command::TestUsers(TestUsersCmd::List(p)) => commands::test_users::list(&ctx, &p.project),
+        Command::TestUsers(TestUsersCmd::List(p)) => commands::test_users::list(ctx, &project(p)?),
         Command::TestUsers(TestUsersCmd::Add(a)) => commands::test_users::change(
-            &ctx,
-            &a.project.project,
+            ctx,
+            &project(&a.project)?,
             &a.emails,
             true,
             a.write.dry_run,
             a.write.force,
         ),
         Command::TestUsers(TestUsersCmd::Remove(a)) => commands::test_users::change(
-            &ctx,
-            &a.project.project,
+            ctx,
+            &project(&a.project)?,
             &a.emails,
             false,
             a.write.dry_run,
             a.write.force,
         ),
-        Command::Scopes(ScopesCmd::List(p)) => commands::audience::scopes(&ctx, &p.project),
-        Command::Branding(BrandingCmd::Show(p)) => commands::branding::show(&ctx, &p.project),
+        Command::Scopes(ScopesCmd::List(p)) => commands::audience::scopes(ctx, &project(p)?),
+        Command::Branding(BrandingCmd::Show(p)) => commands::branding::show(ctx, &project(p)?),
         Command::Branding(BrandingCmd::Set(a)) => commands::branding::set(
-            &ctx,
-            &a.project.project,
+            ctx,
+            &project(&a.project)?,
             &commands::branding::Request {
                 app_name: a.app_name.clone(),
                 support_email: a.support_email.clone(),
@@ -462,10 +476,10 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             a.write.dry_run,
             a.write.force,
         ),
-        Command::Clients(ClientsCmd::List(p)) => commands::clients::list(&ctx, &p.project),
-        Command::Clients(ClientsCmd::Show(c)) => commands::clients::show(&ctx, &c.project.project, &c.client),
-        Command::Clients(ClientsCmd::Origins(cmd)) => uris(&ctx, cmd, commands::clients::Field::Origins),
-        Command::Clients(ClientsCmd::Redirects(cmd)) => uris(&ctx, cmd, commands::clients::Field::Redirects),
+        Command::Clients(ClientsCmd::List(p)) => commands::clients::list(ctx, &project(p)?),
+        Command::Clients(ClientsCmd::Show(c)) => commands::clients::show(ctx, &project(&c.project)?, &c.client),
+        Command::Clients(ClientsCmd::Origins(cmd)) => uris(ctx, cmd, commands::clients::Field::Origins),
+        Command::Clients(ClientsCmd::Redirects(cmd)) => uris(ctx, cmd, commands::clients::Field::Redirects),
         Command::Config(_)
         | Command::SelfUpdate(_)
         | Command::Completions { .. }
@@ -481,7 +495,7 @@ fn uris(ctx: &Ctx, cmd: &UrisCmd, field: commands::clients::Field) -> Result<(),
     };
     commands::clients::change(
         ctx,
-        &a.client.project.project,
+        &ctx_project(ctx, &a.client.project)?,
         &a.client.client,
         field,
         &a.uris,
@@ -491,9 +505,52 @@ fn uris(ctx: &Ctx, cmd: &UrisCmd, field: commands::clients::Field) -> Result<(),
     )
 }
 
-fn config_cmd(json: bool, cmd: &ConfigCmd, store: &ConfigStore) -> Result<(), CliError> {
+/// The project a command acts on: `--project`, else the profile's `project` setting.
+fn ctx_project(ctx: &Ctx, p: &ProjectArg) -> Result<String, CliError> {
+    if let Some(project) = &p.project {
+        return Ok(project.clone());
+    }
+    let settings = ctx.cfg.settings(&ctx.profile_name)?;
+    settings.project.ok_or_else(|| {
+        CliError::Usage(format!(
+            "name the Cloud project with --project <ID>, or set one for the profile with \
+             `{BIN} --profile {} config set project <ID>`",
+            ctx.profile_name
+        ))
+    })
+}
+
+/// `profiles …`, over the shared command. `add` takes over a Chrome folder of the new
+/// name that nothing names, so a sign-in made there is kept.
+fn profiles(cli: &Cli, cmd: &ProfilesWithoutAdopt, store: &ConfigStore) -> Result<(), CliError> {
+    if cli.profile.profile.is_some() {
+        return Err(CliError::Usage(format!(
+            "`{BIN} profiles` acts on no profile, so it takes no --profile"
+        )));
+    }
+    let host = Host::new(store);
+    run_without_adopt(cmd, &host, &cli.common)?;
+    if !cli.common.quiet {
+        for (name, dir) in host.taken.borrow().iter() {
+            eprintln!(
+                "profile {name} uses the Chrome folder {}, which no profile named: a sign-in \
+                 made there is kept",
+                dir.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn config_cmd(cli: &Cli, cmd: &ConfigCmd, store: &ConfigStore) -> Result<(), CliError> {
+    let json = cli.common.json;
     match cmd {
         ConfigCmd::Path => {
+            if cli.profile.profile.is_some() {
+                return Err(CliError::Usage(format!(
+                    "`{BIN} config path` acts on no profile, so it takes no --profile"
+                )));
+            }
             let path = store.path()?;
             output::emit(json, "config-path", serde_json::json!({ "path": path }), |v| {
                 println!("{}", v["path"].as_str().unwrap_or_default());
@@ -501,24 +558,116 @@ fn config_cmd(json: bool, cmd: &ConfigCmd, store: &ConfigStore) -> Result<(), Cl
             Ok(())
         }
         ConfigCmd::Show => {
+            // With a name of 0.2 or earlier in it the file does not read as profiles yet: shown as it is,
+            // the whole file or the one profile, under its name in the file or its new one.
+            let old = gconsole::config::old_names(store)?;
+            if !old.is_empty() {
+                let raw: serde_json::Value = store.load()?;
+                let Some(given) = &cli.profile.profile else {
+                    output::emit_one(json, "config", raw);
+                    return Ok(());
+                };
+                let (in_file, next) = old
+                    .iter()
+                    .find(|(was, now)| was == given || now == given)
+                    .map_or((given.as_str(), given.as_str()), |(was, now)| {
+                        (was.as_str(), now.as_str())
+                    });
+                let entry = raw["profiles"].get(in_file).cloned().ok_or_else(|| {
+                    let names: Vec<&String> = raw["profiles"]
+                        .as_object()
+                        .map(|m| m.keys().collect())
+                        .unwrap_or_default();
+                    CliError::Usage(format!(
+                        "no profile `{given}` in the config; profiles there: {}",
+                        names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")
+                    ))
+                })?;
+                // The shape of the normal path: `profile` is the name to pass from now on.
+                let mut v = serde_json::json!({ "profile": next });
+                // Said only of a profile that is renamed: another one is shown as ever.
+                let renamed = (in_file != next).then(|| {
+                    format!(
+                        "profile `{in_file}` is renamed `{next}` by the next command that uses \
+                         the config"
+                    )
+                });
+                let with = |what: String| match &renamed {
+                    Some(r) => format!("{r}; {what}"),
+                    None => what,
+                };
+                // The folder of a profile with a storage name is under that name.
+                let storage = entry
+                    .get(pk_cli_config::profile::STORAGE_KEY)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(in_file)
+                    .to_string();
+                match serde_json::from_value::<ProfileConfig>(entry) {
+                    Ok(settings) => {
+                        v["settings"] = serde_json::to_value(&settings).map_err(|e| CliError::Other(e.to_string()))?;
+                        let root = gconsole::profile::default_root()?;
+                        let dir = settings.dir.clone().unwrap_or_else(|| root.join(&storage));
+                        match gconsole::profile::Profile::resolve(next, &dir, settings.port) {
+                            Ok(p) => {
+                                v["computed"] = serde_json::json!({ "dir": p.dir, "port": p.port });
+                                if let Some(r) = &renamed {
+                                    v["note"] = serde_json::json!(r);
+                                }
+                            }
+                            Err(e) => v["problem"] = serde_json::json!(with(e.message().to_string())),
+                        }
+                    }
+                    Err(e) => {
+                        v["settings"] = serde_json::json!({});
+                        v["problem"] = serde_json::json!(with(format!("its settings do not read: {e}")));
+                    }
+                }
+                output::emit_one(json, "config-profile", v);
+                return Ok(());
+            }
             let cfg: Config = store.load()?;
-            let value = serde_json::to_value(&cfg).map_err(|e| CliError::Other(e.to_string()))?;
+            let value = match &cli.profile.profile {
+                None => serde_json::to_value(&cfg).map_err(|e| CliError::Other(e.to_string()))?,
+                Some(_) => {
+                    // One profile's: a shape of its own, `config-profile/v1`.
+                    let name = cli.profile.require_without_adopt(&cfg.profiles, BIN)?;
+                    let settings = cfg.settings(&name)?;
+                    let stored = serde_json::to_value(&settings).map_err(|e| CliError::Other(e.to_string()))?;
+                    let mut v = serde_json::json!({ "profile": name.as_str(), "settings": stored });
+                    // Not settings: what the folder and port come to, or why they do not.
+                    match cfg.profile(&name) {
+                        Ok(p) => v["computed"] = serde_json::json!({ "dir": p.dir, "port": p.port }),
+                        Err(e) => v["problem"] = serde_json::json!(e.message()),
+                    }
+                    output::emit_one(json, "config-profile", v);
+                    return Ok(());
+                }
+            };
             output::emit_one(json, "config", value);
             Ok(())
         }
-        ConfigCmd::Set { key, value } => {
-            let mut cfg: Config = store.load()?;
-            cfg.set(key, value)?;
-            store.save(&cfg)?;
-            eprintln!("set {key}");
-            Ok(())
-        }
-        ConfigCmd::Unset { key } => {
-            let mut cfg: Config = store.load()?;
-            cfg.unset(key)?;
-            store.save(&cfg)?;
-            eprintln!("unset {key}");
-            Ok(())
-        }
+        ConfigCmd::Set { key, value } => change(cli, store, key, Some(value)),
+        ConfigCmd::Unset { key } => change(cli, store, key, None),
     }
+}
+
+/// `config set` and `config unset` of the profile's key: one locked read, change and write.
+fn change(cli: &Cli, store: &ConfigStore, key: &str, value: Option<&String>) -> Result<(), CliError> {
+    if key.starts_with("profiles.") {
+        let verb = if value.is_some() { "set" } else { "unset" };
+        return Err(gconsole::config::unknown_key(verb, key));
+    }
+    store.update(|cfg: &mut Config| {
+        let name = cli.profile.require_without_adopt(&cfg.profiles, BIN)?;
+        let mut settings: ProfileConfig = cfg.settings(&name)?;
+        match value {
+            Some(v) => settings.set(name.as_str(), key, v)?,
+            None => settings.unset(key)?,
+        }
+        cfg.profiles.set_settings(&name, &settings)
+    })?;
+    if !cli.common.quiet {
+        eprintln!("{} {key}", if value.is_some() { "set" } else { "unset" });
+    }
+    Ok(())
 }

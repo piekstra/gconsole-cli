@@ -49,10 +49,10 @@ dev:
 # config and data folders live under target/smoke, emptied first, and no
 # command here starts Chrome (GCONSOLE_CHROME names no binary).
 SMOKE := $(CURDIR)/target/smoke
-HERMETIC := XDG_DATA_HOME=$(SMOKE)/data XDG_CONFIG_HOME=$(SMOKE)/config GCONSOLE_CHROME=/nonexistent/chrome \
-	GCONSOLE_PROFILE= GCONSOLE_ACCOUNT= GCONSOLE_PROJECT=
+HERMETIC := HOME=$(SMOKE)/home XDG_DATA_HOME=$(SMOKE)/data XDG_CONFIG_HOME=$(SMOKE)/config \
+	GCONSOLE_CHROME=/nonexistent/chrome
 SMOKE_COMMANDS := "auth login" "auth status" "auth logout" "browser start" "browser stop" "browser status" \
-	"profiles list" "audience show" "audience publish" "audience unpublish" "test-users list" "test-users add" \
+	"profiles list" "profiles add" "profiles rename" "profiles remove" "profiles leftovers" "audience show" "audience publish" "audience unpublish" "test-users list" "test-users add" \
 	"test-users remove" "scopes list" "branding show" "branding set" "clients list" "clients show" "clients origins add" \
 	"clients origins remove" "clients redirects add" "clients redirects remove" "config path" "config show" \
 	info completions self-update
@@ -63,6 +63,7 @@ smoke: build
 	@mkdir -p $(SMOKE) && find $(SMOKE) -mindepth 1 -delete
 	@$(HERMETIC) ./target/debug/$(BIN) auth status --offline --json >/dev/null 2>&1; \
 		test $$? -eq 2 || { echo "smoke: a command without --profile is not exit 2"; exit 1; }
+	@$(HERMETIC) ./target/debug/$(BIN) profiles add smoke >/dev/null 2>&1
 	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke auth status --offline --json >/dev/null
 	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke test-users list --project demo-project-1 --json >/dev/null 2>&1; \
 		test $$? -eq 3 || { echo "smoke: test-users list without a sign-in is not exit 3"; exit 1; }

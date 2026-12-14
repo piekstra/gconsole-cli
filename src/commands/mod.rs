@@ -8,6 +8,7 @@ pub mod browser;
 pub mod clients;
 pub mod test_users;
 
+use pk_cli_config::profile::ProfileName;
 use pk_cli_config::ConfigStore;
 use pk_cli_core::{CliError, CommonArgs};
 
@@ -22,7 +23,7 @@ pub struct Ctx<'a> {
     pub common: &'a CommonArgs,
     pub store: &'a ConfigStore,
     pub cfg: Config,
-    pub profile_name: String,
+    pub profile_name: ProfileName,
     pub account_flag: Option<String>,
 }
 
@@ -31,17 +32,24 @@ impl Ctx<'_> {
         self.cfg.profile(&self.profile_name)
     }
 
+    /// The account recorded for the profile at sign-in or by `config set account`.
+    pub fn recorded_account(&self) -> Result<Option<String>, CliError> {
+        Ok(self.cfg.settings(&self.profile_name)?.account)
+    }
+
     /// The account to act as: `--account`, else the one recorded at sign-in.
     pub fn account(&self) -> Result<String, CliError> {
-        self.account_flag
-            .clone()
-            .or_else(|| self.cfg.account(&self.profile_name))
-            .ok_or_else(|| {
-                CliError::Auth(format!(
-                    "no Google account recorded for profile {p}: run `gconsole auth login --profile {p} --account <email>`",
-                    p = self.profile_name
-                ))
-            })
+        let recorded = match &self.account_flag {
+            Some(a) => return Ok(a.clone()),
+            // Read only when --account names none.
+            None => self.recorded_account()?,
+        };
+        recorded.ok_or_else(|| {
+            CliError::Auth(format!(
+                "no Google account recorded for profile {p}: run `gconsole --profile {p} auth login --account <email>`",
+                p = self.profile_name
+            ))
+        })
     }
 
     /// The signed-in console for this profile and account: Chrome started
@@ -53,7 +61,7 @@ impl Ctx<'_> {
         let profile = self.profile()?;
         if !profile.exists() {
             return Err(CliError::Auth(format!(
-                "profile {p} has no browser folder yet: run `gconsole auth login --profile {p} --account {account}`",
+                "profile {p} has no browser folder yet: run `gconsole --profile {p} auth login --account {account}`",
                 p = profile.name
             )));
         }
@@ -65,5 +73,31 @@ impl Ctx<'_> {
         if !self.common.quiet {
             eprintln!("{line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `--account` names the account without the profile's settings being read; without
+    /// it, settings that do not read are the error, not "no account recorded".
+    #[test]
+    fn the_flag_needs_no_settings() {
+        let dir = std::env::temp_dir().join(format!("gconsole-account-{}", std::process::id()));
+        let store = ConfigStore::new("gconsole").with_override(Some(dir.join("config.json")));
+        let cfg: Config = serde_json::from_str(r#"{"profiles":{"p":{"port":"not a port"}}}"#).unwrap();
+        let common = CommonArgs::default();
+        let mut ctx = Ctx {
+            common: &common,
+            store: &store,
+            cfg,
+            profile_name: ProfileName::parse("p").unwrap(),
+            account_flag: Some("owner@example.com".into()),
+        };
+        assert_eq!(ctx.account().unwrap(), "owner@example.com");
+        ctx.account_flag = None;
+        let e = ctx.account().unwrap_err();
+        assert!(e.to_string().contains("settings of profile"), "{e}");
     }
 }

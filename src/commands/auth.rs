@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use super::Ctx;
 use crate::chrome::{self, Running};
+use crate::config::Config;
 use crate::console;
 use crate::page::Tab;
 use crate::profile::Profile;
@@ -19,18 +20,24 @@ const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// owner to sign in (reading only the tab's address, never the page), and
 /// record the account for the profile.
 pub fn login(ctx: &mut Ctx, dir: Option<&Path>, wait: Duration, keep_open: bool) -> Result<(), CliError> {
-    let account = ctx
-        .account_flag
-        .clone()
-        .or_else(|| ctx.cfg.account(&ctx.profile_name))
-        .ok_or_else(|| CliError::Usage("name the Google account to sign in: --account <email>".into()))?;
+    let account = match &ctx.account_flag {
+        Some(a) => Some(a.clone()),
+        // Read only when --account names none.
+        None => ctx.recorded_account()?,
+    }
+    .ok_or_else(|| CliError::Usage("name the Google account to sign in: --account <email>".into()))?;
     if wait.is_zero() {
         return Err(CliError::Usage("--wait must be at least 1 minute".into()));
     }
     let name = ctx.profile_name.clone();
-    if let Some(d) = dir {
-        let p = Profile::resolve(&name, d, None)?;
-        ctx.cfg.profiles.entry(name.clone()).or_default().dir = Some(p.dir);
+    let chosen_dir = match dir {
+        Some(d) => Some(Profile::resolve(name.as_str(), d, None)?.dir),
+        None => None,
+    };
+    if let Some(d) = &chosen_dir {
+        let mut settings = ctx.cfg.settings(&name)?;
+        settings.dir = Some(d.clone());
+        ctx.cfg.profiles.set_settings(&name, &settings)?;
     }
     let profile = ctx.cfg.profile(&name)?;
     profile.ensure()?;
@@ -72,14 +79,21 @@ pub fn login(ctx: &mut Ctx, dir: Option<&Path>, wait: Duration, keep_open: bool)
         }
     }
 
-    let entry = ctx.cfg.profiles.entry(name.clone()).or_default();
-    entry.account = Some(account.clone());
-    ctx.store.save(&ctx.cfg)?;
+    // Written after the sign-in, as one locked change of this profile's settings: a
+    // profile removed meanwhile gets nothing written.
+    ctx.store.update(|cfg: &mut Config| {
+        let mut settings = cfg.settings(&name)?;
+        settings.account = Some(account.clone());
+        if let Some(d) = &chosen_dir {
+            settings.dir = Some(d.clone());
+        }
+        cfg.profiles.set_settings(&name, &settings)
+    })?;
 
     if keep_open {
         running.keep_open();
         ctx.note(&format!(
-            "Chrome stays open on port {}: anything on this machine can drive it until `gconsole browser stop --profile {name}`.",
+            "Chrome stays open on port {}: anything on this machine can drive it until `gconsole --profile {name} browser stop`.",
             profile.port
         ));
     } else {
@@ -142,8 +156,8 @@ pub fn status(ctx: &Ctx, offline: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Stop the profile's Chrome and remove its folder (signing it out); with
-/// `forget`, also drop the profile from the config.
+/// Stop the profile's Chrome and remove its folder (signing it out); with `forget`,
+/// also clear the profile's settings; the profile stays added until `profiles remove`.
 pub fn logout(ctx: &mut Ctx, forget: bool, force: bool) -> Result<(), CliError> {
     let profile = ctx.profile()?;
     let what = format!(
@@ -154,7 +168,7 @@ pub fn logout(ctx: &mut Ctx, forget: bool, force: bool) -> Result<(), CliError> 
     confirm::require_confirmable(force, ctx.common.interactive(), &what)?;
     let removing = profile.exists();
     if removing {
-        check_is_chrome_profile(&profile.dir)?;
+        crate::host::check_is_chrome_profile(&profile.dir)?;
         confirm::confirm(force, &format!("Remove {}?", profile.dir.display()))?;
     }
     chrome::stop(&profile)?;
@@ -163,8 +177,16 @@ pub fn logout(ctx: &mut Ctx, forget: bool, force: bool) -> Result<(), CliError> 
             .map_err(|e| CliError::Other(format!("removing {}: {e}", profile.dir.display())))?;
     }
     if forget {
-        ctx.cfg.profiles.remove(&profile.name);
-        ctx.store.save(&ctx.cfg)?;
+        // The profile stays listed; `profiles remove` drops it. No other profile's
+        // settings change.
+        let name = ctx.profile_name.clone();
+        ctx.store.update(|cfg: &mut Config| {
+            if cfg.profiles.contains(&name) {
+                cfg.profiles
+                    .set_settings(&name, &crate::config::ProfileConfig::default())?;
+            }
+            Ok(())
+        })?;
     }
     let payload = json!({ "profile": profile.name, "removed": removing, "forgotten": forget });
     output::emit(ctx.common.json, "auth-logout", payload, |v: &Value| {
@@ -176,22 +198,8 @@ pub fn logout(ctx: &mut Ctx, forget: bool, force: bool) -> Result<(), CliError> 
             } else {
                 "no browser folder"
             },
-            if forget { "; configuration removed" } else { "" }
+            if forget { "; its settings removed" } else { "" }
         );
     });
     Ok(())
-}
-
-/// Refuse to remove a folder that is not empty and holds no Chrome
-/// profile, in case the config names the wrong one.
-fn check_is_chrome_profile(dir: &Path) -> Result<(), CliError> {
-    let empty = std::fs::read_dir(dir).map(|mut d| d.next().is_none()).unwrap_or(false);
-    if empty || dir.join("Local State").is_file() {
-        Ok(())
-    } else {
-        Err(CliError::Usage(format!(
-            "{} does not look like a Chrome profile (no Local State): not removing it",
-            dir.display()
-        )))
-    }
 }
