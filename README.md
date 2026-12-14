@@ -9,7 +9,7 @@ A command line for the Google Cloud console settings that have no public API:
 | Test users (Audience) | `test-users list`, `test-users add`, `test-users remove` |
 | User type, publishing status, test-user cap (Audience) | `audience show`, `audience publish`, `audience unpublish` |
 | Scopes (Data access) | `scopes list` |
-| App name, support email, links (Branding) | `branding show` |
+| App name, support email, links, authorized domains (Branding) | `branding show`, `branding set` |
 | OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
 
 Projects, enabled APIs, IAM and billing have public APIs: use `gcloud` for those.
@@ -63,6 +63,8 @@ gconsole --profile work test-users add --project demo-project-1 someone@example.
 gconsole --profile work audience show --project demo-project-1 --json
 gconsole --profile work clients list --project demo-project-1
 gconsole --profile work clients redirects add --project demo-project-1 1234-demo https://app.example.com/callback --force
+gconsole --profile work branding set --project demo-project-1 --home-page https://app.example.com/ \
+  --privacy-policy https://app.example.com/privacy --authorized-domain example.com --dry-run
 ```
 
 - `--json` on every command: one JSON document on stdout, tagged `"schema": "<name>/v1"`.
@@ -73,6 +75,10 @@ gconsole --profile work clients redirects add --project demo-project-1 1234-demo
 - A test user must be a Google Account, Google Workspace or Cloud Identity account; other
   addresses are refused before anything is written (exit 2). In production Google keeps no test
   users, and the list returns unchanged on going back to Testing.
+- `branding set` changes only the fields it is given: `--app-name`, `--support-email`, `--home-page`,
+  `--privacy-policy`, `--terms` (an empty value clears a link), `--authorized-domain` (adds; the
+  others stay) and `--remove-authorized-domain`. It shows each field's old and new value, sends
+  only what differs, and reads the branding back. A link off the authorized domains is a warning.
 - Google accepts publishing only once Branding is complete (home page and privacy policy on an
   authorized domain).
 - The project's consent screen must exist: run the console's "Get started" once (it asks the owner
@@ -85,14 +91,14 @@ gconsole --profile work clients redirects add --project demo-project-1 1234-demo
   (`GCONSOLE_PROJECT`) select what to act on.
 
 Not covered: creating an OAuth client (Google shows its new secret in the dialog after Create, and
-the CLI never handles a secret) and changing scopes or branding (read only).
+the CLI never handles a secret), changing scopes (read only), and the consent screen's logo.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 2 | usage: no `--profile`, a bad address, origin or URI, an unknown flag |
+| 2 | usage: no `--profile`, a bad address, origin, URI, link or domain, an unknown flag |
 | 3 | not signed in: run `gconsole auth login --profile <name>` |
 | 4 | not found: the project, or no client matches |
 | 5 | the console refused, or a write did not read back |

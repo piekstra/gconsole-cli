@@ -66,7 +66,8 @@ enum Command {
     /// The OAuth scopes the app declares (Data access).
     #[command(subcommand)]
     Scopes(ScopesCmd),
-    /// The consent screen's branding: app name, support email, links.
+    /// The consent screen's branding: app name, support email, links,
+    /// authorized domains.
     #[command(subcommand)]
     Branding(BrandingCmd),
     /// The project's OAuth clients: ids, JavaScript origins, redirect URIs.
@@ -234,6 +235,39 @@ enum BrandingCmd {
     /// App name, support email, home page, privacy policy, terms, authorized
     /// domains (branding/v1).
     Show(ProjectArg),
+    /// Change the app name, support email, links or authorized domains, then
+    /// read the branding back (branding-change/v1).
+    Set(BrandingSetArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct BrandingSetArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// The app name the consent screen shows.
+    #[arg(long, value_name = "NAME")]
+    app_name: Option<String>,
+    /// The user support email: the signed-in account or a Google Group it
+    /// manages.
+    #[arg(long, value_name = "EMAIL")]
+    support_email: Option<String>,
+    /// The application home page (https://). An empty value clears it.
+    #[arg(long, value_name = "URL")]
+    home_page: Option<String>,
+    /// The privacy policy link (https://). An empty value clears it.
+    #[arg(long, value_name = "URL")]
+    privacy_policy: Option<String>,
+    /// The terms of service link (https://). An empty value clears it.
+    #[arg(long, value_name = "URL")]
+    terms: Option<String>,
+    /// Add authorized domains (`example.com`); those there already stay.
+    #[arg(long = "authorized-domain", value_name = "DOMAIN", num_args = 1.., action = clap::ArgAction::Append)]
+    authorized_domains: Vec<String>,
+    /// Remove authorized domains.
+    #[arg(long = "remove-authorized-domain", value_name = "DOMAIN", num_args = 1.., action = clap::ArgAction::Append)]
+    remove_authorized_domains: Vec<String>,
+    #[command(flatten)]
+    write: WriteArgs,
 }
 
 #[derive(Subcommand, Debug)]
@@ -412,7 +446,22 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             a.write.force,
         ),
         Command::Scopes(ScopesCmd::List(p)) => commands::audience::scopes(&ctx, &p.project),
-        Command::Branding(BrandingCmd::Show(p)) => commands::audience::branding(&ctx, &p.project),
+        Command::Branding(BrandingCmd::Show(p)) => commands::branding::show(&ctx, &p.project),
+        Command::Branding(BrandingCmd::Set(a)) => commands::branding::set(
+            &ctx,
+            &a.project.project,
+            &commands::branding::Request {
+                app_name: a.app_name.clone(),
+                support_email: a.support_email.clone(),
+                home_page: a.home_page.clone(),
+                privacy_policy: a.privacy_policy.clone(),
+                terms_of_service: a.terms.clone(),
+                add_domains: a.authorized_domains.clone(),
+                remove_domains: a.remove_authorized_domains.clone(),
+            },
+            a.write.dry_run,
+            a.write.force,
+        ),
         Command::Clients(ClientsCmd::List(p)) => commands::clients::list(&ctx, &p.project),
         Command::Clients(ClientsCmd::Show(c)) => commands::clients::show(&ctx, &c.project.project, &c.client),
         Command::Clients(ClientsCmd::Origins(cmd)) => uris(&ctx, cmd, commands::clients::Field::Origins),

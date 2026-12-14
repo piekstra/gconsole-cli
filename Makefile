@@ -53,7 +53,7 @@ HERMETIC := XDG_DATA_HOME=$(SMOKE)/data XDG_CONFIG_HOME=$(SMOKE)/config GCONSOLE
 	GCONSOLE_PROFILE= GCONSOLE_ACCOUNT= GCONSOLE_PROJECT=
 SMOKE_COMMANDS := "auth login" "auth status" "auth logout" "browser start" "browser stop" "browser status" \
 	"profiles list" "audience show" "audience publish" "audience unpublish" "test-users list" "test-users add" \
-	"test-users remove" "scopes list" "branding show" "clients list" "clients show" "clients origins add" \
+	"test-users remove" "scopes list" "branding show" "branding set" "clients list" "clients show" "clients origins add" \
 	"clients origins remove" "clients redirects add" "clients redirects remove" "config path" "config show" \
 	info completions self-update
 smoke: build
@@ -68,6 +68,8 @@ smoke: build
 		test $$? -eq 3 || { echo "smoke: test-users list without a sign-in is not exit 3"; exit 1; }
 	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke audience publish --project demo-project-1 --force --json >/dev/null 2>&1; \
 		test $$? -eq 6 || { echo "smoke: publish without --owner-approved is not exit 6"; exit 1; }
+	@$(HERMETIC) ./target/debug/$(BIN) --profile smoke branding set --project demo-project-1 --home-page https://app.example.com/ --json >/dev/null 2>&1; \
+		test $$? -eq 6 || { echo "smoke: branding set without --force is not exit 6"; exit 1; }
 	@for c in $(SMOKE_COMMANDS); do \
 		./target/debug/$(BIN) $$c --help >/dev/null || exit 1; done
 	@echo "smoke ok"

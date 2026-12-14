@@ -50,6 +50,7 @@ const COMMANDS: &[&[&str]] = &[
     &["test-users", "remove"],
     &["scopes", "list"],
     &["branding", "show"],
+    &["branding", "set"],
     &["clients", "list"],
     &["clients", "show"],
     &["clients", "origins", "add"],
@@ -194,6 +195,20 @@ fn writes_without_force_exit_6_before_any_work() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(6));
+    let out = gconsole(&dir)
+        .args(P)
+        .args([
+            "branding",
+            "set",
+            "--project",
+            "demo-project-1",
+            "--home-page",
+            "https://app.example.com/",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(6));
 }
 
 #[test]
@@ -236,6 +251,34 @@ fn bad_values_are_usage_errors() {
             "demo-project-1",
             "c",
             "https://app.example.com/cb#x",
+            "--force",
+        ],
+        &["branding", "set", "--project", "demo-project-1", "--force"],
+        &[
+            "branding",
+            "set",
+            "--project",
+            "demo-project-1",
+            "--home-page",
+            "http://app.example.com/",
+            "--force",
+        ],
+        &[
+            "branding",
+            "set",
+            "--project",
+            "demo-project-1",
+            "--authorized-domain",
+            "https://example.com",
+            "--force",
+        ],
+        &[
+            "branding",
+            "set",
+            "--project",
+            "demo-project-1",
+            "--support-email",
+            "not-an-address",
             "--force",
         ],
         &["--account", "nope", "test-users", "list", "--project", "demo-project-1"],

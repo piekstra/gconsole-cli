@@ -2,7 +2,8 @@
 
 Google publishes no API for these settings. gconsole makes the requests the Cloud console's own
 pages make, from a console tab in the profile's Chrome. Each was observed on 2026-11-28 by
-recording the console's traffic while doing the same thing by hand on a project made for testing.
+recording the console's traffic while doing the same thing by hand on a project made for testing,
+except the branding write, read on 2026-12-14 from the Branding page's own script (below).
 Values below are invented.
 
 ## How a request is made
@@ -56,8 +57,31 @@ The page also sends a `requestContext`; Google answers the same without it. Erro
 | `SetTrustedUserList` | OAuth | `projectNumber`, `trustedUserList: [email]` (the whole list) | the stored list |
 | `PrincipalTypes` | IAM | `names: [email]` | `principalInfos [{principalName, legacyType}]`; `legacyType` 0 is no Google account |
 | `GetScopesInfo` | OAuth | `request.scopeInputs: [{scopeCode}]` | `getScopesInfo.matchingScopes [{scopeCode, developerCode, riskLevel: LOW\|SENSITIVE\|RESTRICTED, description}]` |
-| `UpdateBrandInfo` | OAuth | `request {projectNumber, updateBrandPolicyRequest {projectNumber, publishState}}` | a long-running operation `{name, done, error}` |
+| `UpdateBrandInfo` (publishing) | OAuth | `request {projectNumber, updateBrandPolicyRequest {projectNumber, publishState}}` | a long-running operation `{name, done, error}` |
+| `UpdateBrandInfo` (branding) | OAuth | `request {projectNumber, updateBrandRequest {brandId, …masks}, updateBrandPolicyRequest {projectNumber, domains}, isPendingVerification}`, each part only when it changes (below) | a long-running operation `{name, done, error}` |
 | `GetOperation` | Operations | `name` | `getOperation {done, result: response\|error, error {code, message}}` |
+
+### The branding write
+
+The Branding page's Save compares the form with `GetBrandInfo`'s answer and sends one
+`UpdateBrandInfo` naming only what differs (read from its script, the `updateBrandRequest` builder
+in the `OauthMicroUi` module, on 2026-12-14):
+
+| Field | Part of `request` |
+|---|---|
+| App name | `updateBrandRequest.nameMask {updateName: true, name}` |
+| Support email | `updateBrandRequest.supportEmailMask {updateSupportEmail: true, supportEmail}` |
+| Home page | `updateBrandRequest.homepageUrlMask {operation: "SET", homepageUrl}` or `{operation: "CLEAR"}` |
+| Privacy policy | `updateBrandRequest.privacyPolicyMask {operation: "SET", privacyPolicyUrl}` or `CLEAR` |
+| Terms of service | `updateBrandRequest.termsOfServiceMask {operation: "SET", termsOrServiceUrl}` or `CLEAR` (Google's spelling) |
+| Authorized domains | `updateBrandPolicyRequest.domains {values: [...], operationType: "SET"}`: the whole list, compared with `unreviewedConfig.domains` and `approvedConfig.domains` together |
+
+`updateBrandRequest.brandId` and both `projectNumber`s are the project number as a string. The
+page adds `isPendingVerification: true` while `brandPolicy.caseState` is `PENDING`, and uploads a
+logo as `updateIconRequest` (gconsole does not change the logo). A one-field write
+(`homepageUrlMask` set to the value already there) was sent on 2026-12-14 through
+`api::set_branding`: its operation finished without error in about 2 s and the read-back was
+unchanged.
 
 Services: OAuth is `OauthEntityService/schemas/OAUTH_GRAPHQL`, IAM is
 `IamEntityService/schemas/IAM_GRAPHQL`, Operations is
@@ -80,6 +104,8 @@ retries once.
   accounts are refused. gconsole makes the same check before writing (exit 2).
 - **In production there are no test users.** `GetTrustedUserList` answers code 3 (invalid
   argument). The list comes back unchanged on returning to Testing.
+- **Links belong on authorized domains.** Google requires the home page, privacy policy and terms
+  on an authorized domain to publish or verify; `branding set` warns about a link that is not.
 - **Publishing is refused until Branding is complete.** The page disables the button; the request
   itself starts an operation that ends with code 3 and no message. `UpdateBrandInfo` reports
   `done: false` either way, so the outcome is only in `GetOperation`.

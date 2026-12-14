@@ -173,3 +173,73 @@ fn graphql_request_body() {
         })
     );
 }
+
+#[test]
+fn branding_update_request() {
+    // Every field: the request the console's Branding page sends on Save.
+    let update = api::BrandingUpdate {
+        app_name: Some("Demo App II".into()),
+        support_email: Some("help@example.com".into()),
+        home_page: Some("https://app.example.com/".into()),
+        privacy_policy: Some("https://app.example.com/privacy.html".into()),
+        terms_of_service: Some(String::new()),
+        authorized_domains: Some(vec!["example.org".into(), "example.com".into()]),
+    };
+    let body = api::branding_request("123456", &brand(), &update);
+    assert_eq!(body, fixture("update_brand_info_branding_request.json"));
+
+    // One link: no policy request, and only that mask.
+    let one = api::BrandingUpdate {
+        home_page: Some("https://app.example.com/".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        api::branding_request("123456", &brand(), &one),
+        json!({"request": {
+            "projectNumber": "123456",
+            "updateBrandRequest": {
+                "homepageUrlMask": {"operation": "SET", "homepageUrl": "https://app.example.com/"},
+                "brandId": "123456",
+            },
+        }})
+    );
+
+    // Domains alone, while a verification case is pending.
+    let mut pending = brand();
+    pending["brandPolicy"]["caseState"] = json!("PENDING");
+    let domains = api::BrandingUpdate {
+        authorized_domains: Some(vec!["example.org".into()]),
+        ..Default::default()
+    };
+    let body = api::branding_request("123456", &pending, &domains);
+    assert_eq!(body["request"]["isPendingVerification"], json!(true));
+    assert_eq!(body["request"].get("updateBrandRequest"), None);
+    assert_eq!(
+        body["request"]["updateBrandPolicyRequest"]["domains"],
+        json!({"values": ["example.org"], "operationType": "SET"})
+    );
+}
+
+#[test]
+fn branding_update_against_the_current_branding() {
+    let current = api::branding_of(&brand());
+    let asked = api::BrandingUpdate {
+        home_page: Some("https://demo.example.org".into()),
+        terms_of_service: Some(String::new()),
+        privacy_policy: Some("https://demo.example.org/privacy.html".into()),
+        ..Default::default()
+    };
+    let send = asked.against(&current);
+    assert_eq!(send.home_page, None, "already the home page");
+    assert_eq!(send.terms_of_service, None, "already no terms");
+    assert_eq!(
+        send.privacy_policy.as_deref(),
+        Some("https://demo.example.org/privacy.html")
+    );
+    let after = asked.applied_to(&current);
+    assert_eq!(after.terms_of_service, None);
+    assert_eq!(
+        after.privacy_policy.as_deref(),
+        Some("https://demo.example.org/privacy.html")
+    );
+}

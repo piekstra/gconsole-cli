@@ -1,0 +1,37 @@
+{
+  "request": {
+    "projectNumber": "123456",
+    "updateBrandPolicyRequest": {
+      "domains": {
+        "values": [
+          "example.org",
+          "example.com"
+        ],
+        "operationType": "SET"
+      },
+      "projectNumber": "123456"
+    },
+    "updateBrandRequest": {
+      "nameMask": {
+        "updateName": true,
+        "name": "Demo App II"
+      },
+      "supportEmailMask": {
+        "updateSupportEmail": true,
+        "supportEmail": "help@example.com"
+      },
+      "homepageUrlMask": {
+        "operation": "SET",
+        "homepageUrl": "https://app.example.com/"
+      },
+      "privacyPolicyMask": {
+        "operation": "SET",
+        "privacyPolicyUrl": "https://app.example.com/privacy.html"
+      },
+      "termsOfServiceMask": {
+        "operation": "CLEAR"
+      },
+      "brandId": "123456"
+    }
+  }
+}

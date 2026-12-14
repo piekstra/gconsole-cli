@@ -14,7 +14,7 @@ settings that have no public API. Unofficial; not affiliated with Google.
 | `src/page.rs`, `src/cdp.rs` | a tab over the DevTools protocol, and the protocol client |
 | `src/chrome.rs` | finding, starting and stopping the profile's Chrome |
 | `src/profile.rs` | profile folders, their rules and their DevTools port |
-| `src/plan.rs` | what a write changes, and the checks on addresses, origins and URIs |
+| `src/plan.rs` | what a write changes, and the checks on addresses, origins, URIs, links and domains |
 | `docs/api.md` | every request, how it was observed, and the traps |
 
 ## Rules
@@ -31,6 +31,8 @@ settings that have no public API. Unofficial; not affiliated with Google.
   `9400 + cksum(path) % 500`, the same as the google-cloud-console skill's `gcc.sh`.
 - **Writes**: `--dry-run` and `--force`; the confirmation gate runs before Chrome starts; every
   write is read back and fails (exit 5) when the read-back does not show it.
+- **A write sends only what changes**, as the console's own page does: `branding set` names only
+  the fields that differ from the read, and sends nothing when none do.
 - **Publishing status is the owner's decision**: refused without `--owner-approved`.
 - **Creating an OAuth client is out of scope**: Google returns its secret.
 - **No personal data in the repository**: fixtures are invented (`tests/fixtures/README.md`), and

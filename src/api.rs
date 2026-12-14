@@ -278,7 +278,7 @@ const OPERATIONS: &[(&str, Service, &str)] = &[
     (
         "GetBrandInfo",
         Service::Oauth,
-        "2/uVoo4/LNcLHNpWfXhoBwqyQ7Ynn4KxaPNojx0k7ONqU=",
+        "2/xSoJGnOUwNDx+ZUIk0tSYLFHOQA0/IiIuV9yrXv4rW4=",
     ),
     (
         "UpdateBrandInfo",
@@ -409,7 +409,7 @@ fn changed(operation: &str) -> CliError {
 
 /// The project's consent screen as `GetBrandInfo` returns it. Not found
 /// (exit 4) when the project has no Google Auth Platform configuration.
-fn brand_info(c: &mut Console, project: &str) -> Result<Value, CliError> {
+pub fn brand_info(c: &mut Console, project: &str) -> Result<Value, CliError> {
     let number = project_number(c, project)?;
     let data = graphql(
         c,
@@ -558,25 +558,33 @@ pub fn set_published(c: &mut Console, project: &str, published: bool) -> Result<
         &what,
     )?;
     let op = data.get("updateBrandInfo").cloned().unwrap_or(Value::Null);
-    operation_ok(&op, &what)?;
-    let Some(name) = str_of(&op, "name") else {
+    settle(c, &op, &what).map_err(|e| {
+        if published {
+            e.with_remedy(format!(
+                "the console allows publishing only once Branding is complete; compare `gconsole branding show --profile {} --project {project}` with the console's Branding page",
+                c.running.profile.name
+            ))
+        } else {
+            e
+        }
+    })
+}
+
+/// Wait for the long-running operation a consent-screen mutation started
+/// (`op`, as the mutation returned it) to finish, and fail with its error.
+/// `UpdateBrandInfo` reports `done: false` even for a change Google will
+/// refuse, so the outcome is only in `GetOperation`.
+fn settle(c: &mut Console, op: &Value, what: &str) -> Result<(), CliError> {
+    operation_ok(op, what)?;
+    let Some(name) = str_of(op, "name") else {
         return Ok(());
     };
     let deadline = std::time::Instant::now() + SETTLE;
     loop {
-        let d = graphql(c, "GetOperation", json!({ "name": name }), &what)?;
+        let d = graphql(c, "GetOperation", json!({ "name": name }), what)?;
         let op = d.get("getOperation").cloned().unwrap_or(Value::Null);
         if op.get("done").and_then(Value::as_bool) == Some(true) {
-            return operation_ok(&op, &what).map_err(|e| {
-                if published {
-                    e.with_remedy(format!(
-                        "the console allows publishing only once Branding is complete; compare `gconsole branding show --profile {} --project {project}` with the console's Branding page",
-                        c.running.profile.name
-                    ))
-                } else {
-                    e
-                }
-            });
+            return operation_ok(&op, what);
         }
         if std::time::Instant::now() >= deadline {
             return Err(CliError::Upstream(format!(
@@ -723,4 +731,123 @@ pub fn branding_of(info: &Value) -> Branding {
 
 pub fn branding(c: &mut Console, project: &str) -> Result<Branding, CliError> {
     Ok(branding_of(&brand_info(c, project)?))
+}
+
+/// A branding write: each field is `None` to leave it, or the value it
+/// becomes. For the three links an empty string clears the link.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BrandingUpdate {
+    pub app_name: Option<String>,
+    pub support_email: Option<String>,
+    pub home_page: Option<String>,
+    pub privacy_policy: Option<String>,
+    pub terms_of_service: Option<String>,
+    /// The whole authorized-domain list after the write.
+    pub authorized_domains: Option<Vec<String>>,
+}
+
+impl BrandingUpdate {
+    /// Only what differs from `current`, so the request names changed
+    /// fields alone, as the console's Branding page sends them.
+    pub fn against(&self, current: &Branding) -> BrandingUpdate {
+        let differs = |want: &Option<String>, have: &Option<String>| -> Option<String> {
+            let want = want.as_ref()?;
+            (want.as_str() != have.as_deref().unwrap_or("")).then(|| want.clone())
+        };
+        BrandingUpdate {
+            app_name: differs(&self.app_name, &current.app_name),
+            support_email: differs(&self.support_email, &current.support_email),
+            home_page: differs(&self.home_page, &current.home_page),
+            privacy_policy: differs(&self.privacy_policy, &current.privacy_policy),
+            terms_of_service: differs(&self.terms_of_service, &current.terms_of_service),
+            authorized_domains: self
+                .authorized_domains
+                .clone()
+                .filter(|d| *d != current.authorized_domains),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == BrandingUpdate::default()
+    }
+
+    /// `current` with this update applied.
+    pub fn applied_to(&self, current: &Branding) -> Branding {
+        let mut b = current.clone();
+        let set = |field: &mut Option<String>, v: &Option<String>| {
+            if let Some(v) = v {
+                *field = Some(v.clone()).filter(|s| !s.is_empty());
+            }
+        };
+        set(&mut b.app_name, &self.app_name);
+        set(&mut b.support_email, &self.support_email);
+        set(&mut b.home_page, &self.home_page);
+        set(&mut b.privacy_policy, &self.privacy_policy);
+        set(&mut b.terms_of_service, &self.terms_of_service);
+        if let Some(d) = &self.authorized_domains {
+            b.authorized_domains = d.clone();
+        }
+        b
+    }
+}
+
+/// The `UpdateBrandInfo` request for a branding change, as the console's
+/// Branding page builds it on Save: the brand's fields as masks under
+/// `updateBrandRequest` (keyed by the project number as brand id), the
+/// authorized domains as a whole list under `updateBrandPolicyRequest`, and
+/// `isPendingVerification` while a verification case is pending. `info` is
+/// `GetBrandInfo`'s answer; `update` names only what changes.
+pub fn branding_request(number: &str, info: &Value, update: &BrandingUpdate) -> Value {
+    let mut brand = serde_json::Map::new();
+    if let Some(name) = &update.app_name {
+        brand.insert("nameMask".into(), json!({ "updateName": true, "name": name }));
+    }
+    if let Some(email) = &update.support_email {
+        brand.insert(
+            "supportEmailMask".into(),
+            json!({ "updateSupportEmail": true, "supportEmail": email }),
+        );
+    }
+    let link = |key: &str, v: &str| {
+        if v.is_empty() {
+            json!({ "operation": "CLEAR" })
+        } else {
+            json!({ "operation": "SET", key: v })
+        }
+    };
+    if let Some(v) = &update.home_page {
+        brand.insert("homepageUrlMask".into(), link("homepageUrl", v));
+    }
+    if let Some(v) = &update.privacy_policy {
+        brand.insert("privacyPolicyMask".into(), link("privacyPolicyUrl", v));
+    }
+    if let Some(v) = &update.terms_of_service {
+        // The console's own spelling.
+        brand.insert("termsOfServiceMask".into(), link("termsOrServiceUrl", v));
+    }
+    let mut request = json!({ "projectNumber": number });
+    if let Some(domains) = &update.authorized_domains {
+        request["updateBrandPolicyRequest"] = json!({
+            "domains": { "values": domains, "operationType": "SET" },
+            "projectNumber": number,
+        });
+    }
+    if !brand.is_empty() {
+        brand.insert("brandId".into(), json!(number));
+        request["updateBrandRequest"] = Value::Object(brand);
+    }
+    if info.pointer("/brandPolicy/caseState").and_then(Value::as_str) == Some("PENDING") {
+        request["isPendingVerification"] = json!(true);
+    }
+    json!({ "request": request })
+}
+
+/// Write a branding change and wait for Google to finish it. `info` is the
+/// `GetBrandInfo` answer the change was planned against.
+pub fn set_branding(c: &mut Console, project: &str, info: &Value, update: &BrandingUpdate) -> Result<(), CliError> {
+    let number = project_number(c, project)?;
+    let what = format!("changing {project}'s branding");
+    let data = graphql(c, "UpdateBrandInfo", branding_request(&number, info, update), &what)?;
+    let op = data.get("updateBrandInfo").cloned().unwrap_or(Value::Null);
+    settle(c, &op, &what)
 }

@@ -1,4 +1,4 @@
-//! `audience show|publish|unpublish`, `scopes list`, `branding show`.
+//! `audience show|publish|unpublish`, `scopes list`.
 
 use pk_cli_core::{confirm, output, CliError, Reason};
 use serde_json::json;
@@ -74,12 +74,5 @@ pub fn scopes(ctx: &Ctx, project: &str) -> Result<(), CliError> {
     let scopes = api::scopes(&mut console, project)?;
     let rows = scopes.iter().map(api::Scope::to_json).collect();
     output::emit_list(ctx.common.json, "scope", rows, &["scope", "sensitivity", "description"]);
-    Ok(())
-}
-
-pub fn branding(ctx: &Ctx, project: &str) -> Result<(), CliError> {
-    let mut console = ctx.console(Some(project))?;
-    let b = api::branding(&mut console, project)?;
-    output::emit_one(ctx.common.json, "branding", b.to_json(project));
     Ok(())
 }
