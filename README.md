@@ -41,17 +41,24 @@ binary). macOS and Linux.
 ## Sign in
 
 ```sh
-gconsole auth login --profile work --account owner@example.com
+gconsole profiles add work
+gconsole --profile work auth login --account owner@example.com
 ```
 
-A Chrome window opens on Google's sign-in. The owner signs in there (password and second step);
+Each Google account is a profile, added once with `profiles add`. A Chrome window opens on Google's sign-in. The owner signs in there (password and second step);
 the CLI reads only the tab's address and reports signed in once the console loads. The profile
 keeps the sign-in; Google may ask again after some days. `gconsole --profile work auth status` checks it.
 
-Profiles live in `~/.local/share/gconsole/profiles/<name>`, owner-only. A profile folder made by the
-google-cloud-console skill's `gcc.sh` can be used as is:
-`auth login --profile <name> --dir <folder> --account <email>`. Both derive
-the same DevTools port from the folder's path. Temporary folders (`/tmp`, `/var/folders`,
+Profile names are 1 to 32 lowercase letters, digits, `-` or `_`; a profile of gconsole 0.2 or earlier with
+another name is renamed to its lowercase form on the first run, folder kept. A profile's Chrome
+folder is `~/.local/share/gconsole/profiles/<storage name>`, owner-only: a
+profile added with 0.3.0 or later is stored as `<name>.<16 hex digits>`, and a profile from 0.2 or earlier
+under its name. `profiles rename` moves no folder; `profiles remove` stops the profile's Chrome
+and deletes its folder. A folder there that no profile names may hold a sign-in made by hand: no
+command deletes it but `profiles leftovers --remove`, and `profiles add <NAME>` takes over
+`<NAME>`'s folder, sign-in kept, and says so. A profile folder made by the google-cloud-console
+skill's `gcc.sh` can be used as is: `gconsole --profile <NAME> auth login --dir <folder> --account
+<email>`. Both derive the same DevTools port from the folder's path. Temporary folders (`/tmp`, `/var/folders`,
 `$TMPDIR`) and paths with spaces are refused.
 
 ## Use
@@ -84,11 +91,15 @@ gconsole --profile work branding set --project demo-project-1 --home-page https:
 - The project's consent screen must exist: run the console's "Get started" once (it asks the owner
   to accept Google's API Services User Data Policy). Without it the commands exit 4.
 - A client change can take 5 minutes to a few hours to apply at Google.
-- `--profile` (or `GCONSOLE_PROFILE`) is required by every command that uses a sign-in. There is
-  no default profile, and a lone profile is never picked: without one the command exits 2 and
-  lists the profiles there are. `profiles list`, `config`, `info` and `completions` need none.
-- `--account` (`GCONSOLE_ACCOUNT`, default: the account recorded at sign-in) and `--project`
-  (`GCONSOLE_PROJECT`) select what to act on.
+- `--profile <NAME>` is required by every command that uses a sign-in, and the profile must have
+  been added (`profiles add`). There is no default profile, a lone profile is never picked, and
+  no variable names one: without it the command exits 2 and lists the profiles there are.
+  `profiles …`, `config path`, `config show` (the whole file), `info`, `completions` and
+  `self-update` need none, and refuse one where they act on none.
+- `--project <ID>`, else the profile's `project` setting, names the Cloud project; with neither
+  the command exits 2. `--account` (default: the account recorded at sign-in) names the Google
+  account. No variable sets either.
+- A profile's settings: `gconsole --profile <NAME> config set account|project|dir|port <VALUE>`.
 
 Not covered: creating an OAuth client (Google shows its new secret in the dialog after Create, and
 the CLI never handles a secret), changing scopes (read only), and the consent screen's logo.
@@ -99,7 +110,7 @@ the CLI never handles a secret), changing scopes (read only), and the consent sc
 |---|---|
 | 0 | done |
 | 2 | usage: no `--profile`, a bad address, origin, URI, link or domain, an unknown flag |
-| 3 | not signed in: run `gconsole auth login --profile <name>` |
+| 3 | not signed in: run `gconsole --profile <NAME> auth login` |
 | 4 | not found: the project, or no client matches |
 | 5 | the console refused, or a write did not read back |
 | 6 | confirmation required: `--force`, or `--owner-approved` for publishing |

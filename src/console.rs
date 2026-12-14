@@ -128,7 +128,7 @@ fn signed_out(account: &str, profile: &str) -> CliError {
     CliError::Auth(format!("{account} is not signed in to profile {profile}'s Chrome"))
         .because(SIGNED_OUT)
         .with_remedy(format!(
-            "run `gconsole auth login --profile {profile} --account {account}`"
+            "run `gconsole --profile {profile} auth login --account {account}`"
         ))
 }
 

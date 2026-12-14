@@ -100,6 +100,14 @@ jobs:
           esac
           "$b" --version
           "$b" info > /dev/null
+          # An account command without --profile is exit 2, before Chrome or Google.
+          scratch="$(mktemp -d)"
+          set +e
+          HOME="$scratch" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data" \
+            GCONSOLE_CHROME=/nonexistent/chrome "$b" browser status --json > /dev/null 2>&1
+          code=$?
+          set -e
+          test "$code" -eq 2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-${{ runner.os }}

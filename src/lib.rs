@@ -8,6 +8,7 @@ pub mod chrome;
 pub mod commands;
 pub mod config;
 pub mod console;
+pub mod host;
 pub mod page;
 pub mod plan;
 pub mod profile;

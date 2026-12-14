@@ -1,11 +1,10 @@
-//! `browser start|stop|status` and `profiles list`.
+//! `browser start|stop|status`.
 
 use pk_cli_core::{output, CliError};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::Ctx;
 use crate::chrome::{self, Running, State};
-use crate::config::Config;
 
 /// Start the profile's Chrome and leave it running.
 pub fn start(ctx: &Ctx, focus: bool) -> Result<(), CliError> {
@@ -15,7 +14,7 @@ pub fn start(ctx: &Ctx, focus: bool) -> Result<(), CliError> {
     let started = running.started_here();
     running.keep_open();
     ctx.note(&format!(
-        "Chrome runs on port {} with its DevTools port open: stop it with `gconsole browser stop --profile {}` when done.",
+        "Chrome runs on port {} with its DevTools port open: stop it with `gconsole --profile {} browser stop` when done.",
         p.port, p.name
     ));
     let payload = json!({ "profile": p.name, "dir": p.dir, "port": p.port, "state": "running", "started": started });
@@ -53,28 +52,5 @@ pub fn status(ctx: &Ctx) -> Result<(), CliError> {
         payload["other_port"] = json!(o);
     }
     output::emit(ctx.common.json, "browser-status", payload, |v| output::kv(v, 0));
-    Ok(())
-}
-
-/// The configured profiles, plus any profile folder under the default root
-/// that the config does not name. Needs no profile of its own.
-pub fn profiles(json: bool, cfg: &Config) -> Result<(), CliError> {
-    let mut rows: Vec<Value> = Vec::new();
-    for n in cfg.known_profiles() {
-        let mut row = json!({ "name": n });
-        if let Some(a) = cfg.account(&n) {
-            row["account"] = json!(a);
-        }
-        match cfg.profile(&n) {
-            Ok(p) => {
-                row["dir"] = json!(p.dir);
-                row["port"] = json!(p.port);
-                row["browser_profile"] = json!(p.exists());
-            }
-            Err(e) => row["problem"] = json!(e.message()),
-        }
-        rows.push(row);
-    }
-    output::emit_list(json, "profile", rows, &["name", "account", "port", "dir"]);
     Ok(())
 }

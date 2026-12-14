@@ -14,6 +14,8 @@ settings that have no public API. Unofficial; not affiliated with Google.
 | `src/page.rs`, `src/cdp.rs` | a tab over the DevTools protocol, and the protocol client |
 | `src/chrome.rs` | finding, starting and stopping the profile's Chrome |
 | `src/profile.rs` | profile folders, their rules and their DevTools port |
+| `src/config.rs` | each profile's settings (cli-common `Profiles`): account, project, dir, port; the folder of a profile (`profile_of`: `dir`, else `<root>/<storage name>`) |
+| `src/host.rs` | `profiles …` over cli-common's shared command (`ProfilesWithoutAdopt`): removal deletes the folder, leftovers are folders no profile names, `add` takes over an unnamed folder of its name |
 | `src/plan.rs` | what a write changes, and the checks on addresses, origins, URIs, links and domains |
 | `docs/api.md` | every request, how it was observed, and the traps |
 
@@ -27,6 +29,11 @@ settings that have no public API. Unofficial; not affiliated with Google.
 - **Chrome is open only while working.** A command that starts Chrome stops it on exit, Ctrl-C
   included (`chrome::Running`). Only `browser start` and `auth login --keep-open` leave it running.
 - **Never headless** (headless Chrome on macOS cannot decrypt the profile's cookies).
+- **`--profile <NAME>` is required** on every command that uses a sign-in
+  (`require_without_adopt`, first, before Chrome); no default, no variable. `--project` or the
+  profile's `project` setting names the project; no variable does.
+- **Never delete a Chrome folder no profile names** but through `profiles leftovers --remove`: it
+  may hold a sign-in its owner made by hand.
 - **Profiles**: no temporary folders, no spaces, owner-only, never a symlink; the port is
   `9400 + cksum(path) % 500`, the same as the google-cloud-console skill's `gcc.sh`.
 - **Writes**: `--dry-run` and `--force`; the confirmation gate runs before Chrome starts; every
