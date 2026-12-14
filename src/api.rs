@@ -588,9 +588,10 @@ fn settle(c: &mut Console, op: &Value, what: &str) -> Result<(), CliError> {
         }
         if std::time::Instant::now() >= deadline {
             return Err(CliError::Upstream(format!(
-                "{what}: Google had not finished after {}s",
+                "{what}: Google had not finished after {}s, and the change may still apply",
                 SETTLE.as_secs()
-            )));
+            ))
+            .with_remedy("read the setting back (its `show` command) before trying again"));
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }

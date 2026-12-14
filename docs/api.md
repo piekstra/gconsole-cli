@@ -76,6 +76,16 @@ in the `OauthMicroUi` module, on 2026-12-14):
 | Terms of service | `updateBrandRequest.termsOfServiceMask {operation: "SET", termsOrServiceUrl}` or `CLEAR` (Google's spelling) |
 | Authorized domains | `updateBrandPolicyRequest.domains {values: [...], operationType: "SET"}`: the whole list, compared with `unreviewedConfig.domains` and `approvedConfig.domains` together |
 
+The domain list the page compares and sends is `unreviewedConfig.domains` and
+`approvedConfig.domains` merged; gconsole plans against the same merged list and sends the same
+SET. Only a link write has been sent live (below); how Google splits a SET across the two configs
+was not observed. A removed domain that Google keeps in `approvedConfig` still reads back, and the
+command exits 5 saying so.
+
+The SET replaces the whole list, so the last writer wins. gconsole reads the branding again after
+the confirmation and writes nothing if it changed since the diff was shown. After the operation
+finishes it reads the branding back up to three times, 2 s apart, before it reports a mismatch.
+
 `updateBrandRequest.brandId` and both `projectNumber`s are the project number as a string. The
 page adds `isPendingVerification: true` while `brandPolicy.caseState` is `PENDING`, and uploads a
 logo as `updateIconRequest` (gconsole does not change the logo). A one-field write

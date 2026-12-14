@@ -230,21 +230,42 @@ pub fn set(ctx: &Ctx, project: &str, req: &Request, dry_run: bool, force: bool) 
         print_diff(&changes);
     }
     confirm::confirm(force, &format!("Change {} of {project}'s branding?", names.join(", ")))?;
-    api::set_branding(&mut console, project, &info, &send)?;
-    let after = api::branding(&mut console, project)?;
-    let (missing, _) = diff(&asked, &after, &wanted);
-    if !missing.is_empty() {
+    // The prompt can wait on a person, and the domains go as a whole list:
+    // send nothing planned from a read that is no longer current.
+    let info = api::brand_info(&mut console, project)?;
+    if api::branding_of(&info) != before {
         return Err(CliError::Upstream(format!(
-            "the console accepted the change, but reading the branding back does not show it: {}",
-            missing
-                .iter()
-                .map(|c| format!("{} is {} (wanted {})", c.field, c.from, c.to))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )));
+            "{project}'s branding changed while the confirmation was open; nothing was written"
+        ))
+        .with_remedy("run the command again to see the new difference"));
     }
-    emit(ctx, project, false, true, &changes, &unchanged, &after)
+    api::set_branding(&mut console, project, &info, &send)?;
+    let mut missing = Vec::new();
+    for attempt in 0..READ_BACKS {
+        if attempt > 0 {
+            std::thread::sleep(READ_BACK_PAUSE);
+        }
+        let after = api::branding(&mut console, project)?;
+        missing = diff(&asked, &after, &wanted).0;
+        if missing.is_empty() {
+            return emit(ctx, project, false, true, &changes, &unchanged, &after);
+        }
+    }
+    Err(CliError::Upstream(format!(
+        "the console accepted the change, but reading the branding back does not show it: {}",
+        missing
+            .iter()
+            .map(|c| format!("{} is {} (wanted {})", c.field, c.from, c.to))
+            .collect::<Vec<_>>()
+            .join("; ")
+    )))
 }
+
+/// How many times a write is read back before a mismatch is reported, and
+/// the pause between reads: Google may answer with the old branding for a
+/// moment after its operation reports done.
+const READ_BACKS: usize = 3;
+const READ_BACK_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn print_diff(changes: &[Change]) {
     let shown = |v: &Value| v.as_str().map_or_else(|| "(none)".to_string(), str::to_string);
@@ -380,6 +401,29 @@ mod tests {
         let send = asked.against(&before);
         assert_eq!(send.home_page, None, "an unchanged field is not sent");
         assert!(send.privacy_policy.is_some());
+
+        // Removing a present domain, in any case; removing every domain.
+        let r = Request {
+            remove_domains: vec!["EXAMPLE.org".into()],
+            ..Request::default()
+        };
+        let asked = r.update(&before);
+        assert_eq!(asked.authorized_domains.as_deref(), Some(&[][..]));
+        let wanted = asked.applied_to(&before);
+        let (changes, _) = diff(&asked, &before, &wanted);
+        assert_eq!(changes[0].field, "authorized_domains");
+        assert_eq!(changes[0].from, json!(["example.org"]));
+        assert_eq!(changes[0].to, json!([]));
+        let mut two = before.clone();
+        two.authorized_domains.push("example.com".into());
+        let r = Request {
+            remove_domains: vec!["example.com".into()],
+            ..Request::default()
+        };
+        assert_eq!(
+            r.update(&two).authorized_domains.as_deref(),
+            Some(&["example.org".to_string()][..])
+        );
 
         // The same values again: nothing to send.
         let again = r.update(&wanted).against(&wanted);
