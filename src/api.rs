@@ -558,11 +558,11 @@ pub fn set_published(c: &mut Console, project: &str, published: bool) -> Result<
         &what,
     )?;
     let op = data.get("updateBrandInfo").cloned().unwrap_or(Value::Null);
-    settle(c, &op, &what).map_err(|e| {
+    let profile = c.running.profile.name.clone();
+    settle(c, &op, &what, &|e: CliError| {
         if published {
             e.with_remedy(format!(
-                "the console allows publishing only once Branding is complete; compare `gconsole branding show --profile {} --project {project}` with the console's Branding page",
-                c.running.profile.name
+                "the console allows publishing only once Branding is complete; compare `gconsole branding show --profile {profile} --project {project}` with the console's Branding page"
             ))
         } else {
             e
@@ -571,11 +571,12 @@ pub fn set_published(c: &mut Console, project: &str, published: bool) -> Result<
 }
 
 /// Wait for the long-running operation a consent-screen mutation started
-/// (`op`, as the mutation returned it) to finish, and fail with its error.
+/// (`op`, as the mutation returned it) to finish, and fail with its error,
+/// passed through `refused` (a timeout or a failed request is not).
 /// `UpdateBrandInfo` reports `done: false` even for a change Google will
 /// refuse, so the outcome is only in `GetOperation`.
-fn settle(c: &mut Console, op: &Value, what: &str) -> Result<(), CliError> {
-    operation_ok(op, what)?;
+fn settle(c: &mut Console, op: &Value, what: &str, refused: &dyn Fn(CliError) -> CliError) -> Result<(), CliError> {
+    operation_ok(op, what).map_err(refused)?;
     let Some(name) = str_of(op, "name") else {
         return Ok(());
     };
@@ -584,7 +585,7 @@ fn settle(c: &mut Console, op: &Value, what: &str) -> Result<(), CliError> {
         let d = graphql(c, "GetOperation", json!({ "name": name }), what)?;
         let op = d.get("getOperation").cloned().unwrap_or(Value::Null);
         if op.get("done").and_then(Value::as_bool) == Some(true) {
-            return operation_ok(&op, what);
+            return operation_ok(&op, what).map_err(refused);
         }
         if std::time::Instant::now() >= deadline {
             return Err(CliError::Upstream(format!(
@@ -850,5 +851,5 @@ pub fn set_branding(c: &mut Console, project: &str, info: &Value, update: &Brand
     let what = format!("changing {project}'s branding");
     let data = graphql(c, "UpdateBrandInfo", branding_request(&number, info, update), &what)?;
     let op = data.get("updateBrandInfo").cloned().unwrap_or(Value::Null);
-    settle(c, &op, &what)
+    settle(c, &op, &what, &|e| e)
 }
