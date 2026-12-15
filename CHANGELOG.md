@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — unreleased
+
+**Fixed**
+
+- The first command after Chrome starts no longer fails with "Chrome did not answer Page.navigate
+  in time". Chrome answers `Page.navigate` only once the navigation commits, which on a cold start
+  can take more than 10 s; that answer now shares the page load's own deadline (45 s for the
+  console, 45 s for `auth login`) instead of a quick call's 10 s.
+
 ## 0.3.0 — unreleased
 
 Profiles are cli-common's (v0.57.0, up from v0.39.1). `branding set` of 0.2.0 takes `--profile` and the project rule like the other account commands. Every command that uses a sign-in names a
