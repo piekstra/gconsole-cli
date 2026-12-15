@@ -77,13 +77,16 @@ impl<T: Transport> Tab<T> {
         &self.session
     }
 
-    /// Go to `url` and wait for the page's load event.
+    /// Go to `url` and wait for the page's load event, both within `timeout`.
+    /// Chrome answers `Page.navigate` only once the navigation commits, which
+    /// on a cold start (a new Chrome, sign-in redirects) can take longer than
+    /// a quick call's 10 s; so the answer shares the page's own deadline.
     pub fn navigate(&mut self, url: &str, timeout: Duration) -> Result<(), CliError> {
-        let r = self.call("Page.navigate", json!({"url": url}))?;
+        let deadline = Instant::now() + timeout;
+        let r = self.call_within("Page.navigate", json!({"url": url}), timeout)?;
         if let Some(err) = r.get("errorText").and_then(Value::as_str) {
             return Err(CliError::Upstream(format!("Chrome could not open the page: {err}")));
         }
-        let deadline = Instant::now() + timeout;
         while let Some(e) = self.cdp.event(deadline)? {
             if e.get("sessionId").and_then(Value::as_str) == Some(self.session.as_str())
                 && e["method"] == "Page.loadEventFired"
@@ -244,5 +247,31 @@ mod tests {
         let err = tab.eval("throw", Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.message(), "the page script failed: Error: boom");
         tab.close();
+    }
+
+    #[test]
+    fn navigate_waits_for_chrome_s_answer_within_its_own_timeout() {
+        // Chrome that has not answered Page.navigate yet (a cold start).
+        let slow = FakeBrowser::new(|m| {
+            let id = m["id"].clone();
+            match m["method"].as_str().unwrap() {
+                "Page.navigate" => vec![],
+                "Target.createTarget" => vec![json!({"id": id, "result": {"targetId": "T1"}})],
+                "Target.attachToTarget" => vec![json!({"id": id, "result": {"sessionId": "S1"}})],
+                _ => vec![json!({"id": id, "result": {}})],
+            }
+        });
+        let mut tab = Tab::open_on(Cdp::new(slow), true).unwrap();
+        let started = Instant::now();
+        let err = tab
+            .navigate("https://console.cloud.google.com/", Duration::from_millis(300))
+            .unwrap_err();
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(300), "{took:?}");
+        assert!(
+            took < CALL,
+            "the answer is waited for as long as the page, not a quick call's {CALL:?}: {took:?}"
+        );
+        assert_eq!(err.message(), "Chrome did not answer Page.navigate in time");
     }
 }
