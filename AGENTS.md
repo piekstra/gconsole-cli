@@ -41,7 +41,7 @@ settings that have no public API. Unofficial; not affiliated with Google.
 - **A write sends only what changes**, as the console's own page does: `branding set` names only
   the fields that differ from the read, and sends nothing when none do.
 - **Publishing status is the owner's decision**: refused without `--owner-approved`.
-- **Creating an OAuth client is out of scope**: Google returns its secret.
+- **Client creation** uses only the UI. Close the dialog by button role. Never inspect its contents or download anything.
 - **No personal data in the repository**: fixtures are invented (`tests/fixtures/README.md`), and
   `tests/no_personal_data.rs` scans every tracked file.
 - **Tests are offline**: no test starts Chrome (`GCONSOLE_CHROME=/nonexistent/chrome`) or reaches

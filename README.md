@@ -8,11 +8,11 @@ A command line for the Google Cloud console settings that have no public API:
 |---|---|
 | Test users (Audience) | `test-users list`, `test-users add`, `test-users remove` |
 | User type, publishing status, test-user cap (Audience) | `audience show`, `audience publish`, `audience unpublish` |
-| Scopes (Data access) | `scopes list` |
+| Scopes (Data access) | `scopes list`, `scopes add` |
 | App name, support email, links, authorized domains (Branding) | `branding show`, `branding set` |
 | OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
 
-Projects, enabled APIs, IAM and billing have public APIs: use `gcloud` for those.
+Use `gcloud` for IAM and billing.
 
 ## How it works
 
@@ -88,8 +88,7 @@ gconsole --profile work branding set --project demo-project-1 --home-page https:
   only what differs, and reads the branding back. A link off the authorized domains is a warning.
 - Google accepts publishing only once Branding is complete (home page and privacy policy on an
   authorized domain).
-- The project's consent screen must exist: run the console's "Get started" once (it asks the owner
-  to accept Google's API Services User Data Policy). Without it the commands exit 4.
+- Use `consent create` before changing branding, scopes or the audience.
 - A client change can take 5 minutes to a few hours to apply at Google.
 - `--profile <NAME>` is required by every command that uses a sign-in, and the profile must have
   been added (`profiles add`). There is no default profile, a lone profile is never picked, and
@@ -101,8 +100,26 @@ gconsole --profile work branding set --project demo-project-1 --home-page https:
   account. No variable sets either.
 - A profile's settings: `gconsole --profile <NAME> config set account|project|dir|port <VALUE>`.
 
-Not covered: creating an OAuth client (Google shows its new secret in the dialog after Create, and
-the CLI never handles a secret), changing scopes (read only), and the consent screen's logo.
+## Set up an app
+
+These five commands need Node 22 or newer and an absolute `PLAYWRIGHT_DIR` pointing to a
+trusted folder with Playwright or playwright-core in node_modules. Use the English console.
+Run one command at a time. Preview each step, then replace `--dry-run` with `--force` to
+apply it. Use the project ID returned after creation for the remaining steps.
+
+```sh
+gconsole --profile demo project create --name "Example app" --dry-run
+gconsole --profile demo api enable --project demo-project drive.googleapis.com --dry-run
+gconsole --profile demo consent create --project demo-project --app-name Demo --email owner@example.com --dry-run
+gconsole --profile demo scopes add --project demo-project https://www.googleapis.com/auth/drive.file --dry-run
+gconsole --profile demo clients create --project demo-project --type web --name Demo --origin https://app.example.org --redirect https://app.example.org/auth --dry-run
+```
+
+Consent defaults to External. Use `--internal` for an organization. The owner has 15 minutes
+to review the policy and press Create in Chrome. Use `branding set` for links and domains.
+For `--type desktop`, omit origins and redirects. **The dialog closes without saving the secret.**
+Use the console manually if you need the one-time secret. On exit 5 check the console before
+retrying, especially after creating a project or client.
 
 ## Exit codes
 

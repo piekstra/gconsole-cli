@@ -43,6 +43,11 @@ fn gconsole(dir: &Path) -> Command {
 }
 
 const COMMANDS: &[&[&str]] = &[
+    &["project", "create"],
+    &["api", "enable"],
+    &["consent", "create"],
+    &["scopes", "add"],
+    &["clients", "create"],
     &["auth", "login"],
     &["auth", "status"],
     &["auth", "logout"],
@@ -427,6 +432,18 @@ fn there_is_no_default_profile() {
             "--force",
         ],
         &["auth", "status", "--offline"],
+        &["project", "create", "--name", "Demo"],
+        &["api", "enable", "drive.googleapis.com"],
+        &[
+            "consent",
+            "create",
+            "--app-name",
+            "Demo",
+            "--email",
+            "owner@example.com",
+        ],
+        &["scopes", "add", "openid"],
+        &["clients", "create", "--type", "web", "--name", "Demo"],
         &["auth", "login"],
         &["auth", "logout", "--force"],
         &["browser", "status"],
@@ -750,4 +767,26 @@ fn a_profiles_folder_that_fails_its_checks_is_no_leftover() {
         .assert()
         .failure();
     assert!(loose.join("Local State").exists());
+}
+
+#[test]
+fn setup_gates_before_chrome() {
+    let dir = sandbox();
+    for args in [
+        "project create --name Demo",
+        "consent create --project demo-project --app-name Demo --email owner@example.com",
+        "clients create --project demo-project --type desktop --name Demo",
+        "api enable --project demo-project drive.googleapis.com",
+        "scopes add --project demo-project openid",
+    ] {
+        for (flag, code) in [("--json", 6), ("--dry-run", 3), ("--force", 3)] {
+            let out = gconsole(&dir)
+                .args(P)
+                .args(args.split_whitespace())
+                .arg(flag)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{args} {flag}");
+        }
+    }
 }

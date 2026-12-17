@@ -34,8 +34,18 @@ console sends none.
 
 JavaScript origins are `postMessageOrigins`. A client's answers carry `clientSecrets` even under a
 `readMask` that does not name it; `call.js` removes it, and `Client` reads named fields only.
-Creating a client is `POST .../v1/clients` and answers with the new secret, which is why gconsole
-does not create clients.
+Client creation uses the console form. The POST response stays in Chrome. The helper
+dismisses the dialog and Rust checks the client list for a unique name, type, origins and redirects.
+
+## Setup forms
+
+The embedded Node module follows the English controls observed by oauth-app.mjs. It opens
+a fresh tab in the selected profile with authuser and the project, where applicable.
+Project creation checks the resource manager for the exact name and proposed ID. API enablement
+checks the service metrics route. Consent setup waits for the owner to submit, then checks
+GetBrandInfo for the name, support email and audience. Scope additions skip existing entries
+and check GetScopesInfo. The contact field is filled with the support address.
+Offline fixtures exercise these paths. Live setup has not been tested in this version.
 
 ## GraphQL
 

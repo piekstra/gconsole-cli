@@ -16,6 +16,9 @@ use gconsole::commands::{self, Ctx};
 use gconsole::config::{project_id, Config, ProfileConfig};
 use gconsole::host::Host;
 
+mod setup;
+use setup::*;
+
 const BIN: &str = "gconsole";
 const REPO: &str = "piekstra/gconsole-cli";
 
@@ -59,6 +62,15 @@ enum Command {
     /// `--profile` picks one for a command.
     #[command(subcommand)]
     Profiles(ProfilesWithoutAdopt),
+    /// Create a Cloud project.
+    #[command(subcommand)]
+    Project(ProjectCmd),
+    /// Enable a Google API.
+    #[command(subcommand)]
+    Api(ApiCmd),
+    /// Set up the consent screen.
+    #[command(subcommand)]
+    Consent(ConsentCmd),
     /// The app's audience: user type, publishing status, test-user cap.
     #[command(subcommand)]
     Audience(AudienceCmd),
@@ -206,6 +218,8 @@ struct EmailsArgs {
 
 #[derive(Subcommand, Debug)]
 enum ScopesCmd {
+    /// Add scope URLs and verify the list.
+    Add(Items),
     /// The scopes the app declares (scope-list/v1).
     #[command(visible_alias = "ls")]
     List(ProjectArg),
@@ -253,6 +267,8 @@ struct BrandingSetArgs {
 
 #[derive(Subcommand, Debug)]
 enum ClientsCmd {
+    /// Create a Web or Desktop client without retrieving its secret.
+    Create(NewClient),
     /// The project's OAuth clients (oauth-client-list/v1).
     #[command(visible_alias = "ls")]
     List(ProjectArg),
@@ -380,6 +396,9 @@ fn run(cli: &Cli) -> Result<(), CliError> {
                     login_hint: Some(format!("{BIN} --profile <NAME> auth login --account <EMAIL>")),
                 },
                 &[
+                    "project",
+                    "api",
+                    "consent",
                     "audience",
                     "test-users",
                     "scopes",
@@ -425,6 +444,17 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(ctx, *focus),
         Command::Browser(BrowserCmd::Stop) => commands::browser::stop(ctx),
         Command::Browser(BrowserCmd::Status) => commands::browser::status(ctx),
+        Command::Project(ProjectCmd::Create { name, write }) => setup::run(ctx, None, Step::Project(name), write),
+        Command::Api(ApiCmd::Enable(a)) => setup::run(ctx, Some(&project(&a.project)?), Step::Api(&a.items), &a.write),
+        Command::Consent(ConsentCmd::Create(a)) => {
+            setup::run(ctx, Some(&project(&a.project)?), Step::Consent(a), &a.write)
+        }
+        Command::Scopes(ScopesCmd::Add(a)) => {
+            setup::run(ctx, Some(&project(&a.project)?), Step::Scopes(&a.items), &a.write)
+        }
+        Command::Clients(ClientsCmd::Create(a)) => {
+            setup::run(ctx, Some(&project(&a.project)?), Step::Client(a), &a.write)
+        }
         Command::Audience(AudienceCmd::Show(p)) => commands::audience::show(ctx, &project(p)?),
         Command::Audience(AudienceCmd::Publish(a)) => commands::audience::set_status(
             ctx,
