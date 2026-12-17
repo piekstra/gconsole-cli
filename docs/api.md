@@ -34,8 +34,22 @@ console sends none.
 
 JavaScript origins are `postMessageOrigins`. A client's answers carry `clientSecrets` even under a
 `readMask` that does not name it; `call.js` removes it, and `Client` reads named fields only.
-Creating a client is `POST .../v1/clients` and answers with the new secret, which is why gconsole
-does not create clients.
+Client creation uses the console form. The POST response stays in Chrome. The helper
+dismisses the dialog and Rust checks the client list for a unique name, type, origins and redirects.
+
+## Setup forms
+
+Rust registers a new tab for cleanup in the selected profile. The embedded Node helper
+attaches to that target and navigates with `authuser` and the project when applicable.
+It follows the English controls observed by oauth-app.mjs.
+Project creation checks the resource manager for the exact name and proposed ID. API enablement
+requires the service metrics route and a visible Disable API button. If this run enabled a service
+before a later failure, exit 5 lists verified services and the failed service with reason
+`partial_application`. Previews and failures after only unchanged services preserve the
+original error. Consent setup waits for the owner to submit, then checks
+GetBrandInfo for the name, support email, developer contact and audience. Scope additions skip existing entries
+and check GetScopesInfo. The contact field is filled with the support address.
+Offline fixtures exercise these paths. Live setup has not been tested in this version.
 
 ## GraphQL
 
@@ -125,3 +139,19 @@ retries once.
   `unreviewedConfig.domains`.
 - **Client changes take time.** The console says a client change can take 5 minutes to a few hours
   to apply.
+
+### console-setup/v1
+
+All five commands return `command`, `project` (ID), `dry_run`, `options` and `items`.
+The command selects the following fields. Items is empty except for APIs and scopes.
+
+| command | options | other fields |
+|---|---|---|
+| projectCreate | name | project is the proposed ID during preview |
+| apiEnable | empty | items lists services. apis reports service and enabled, with already or would_enable when applicable |
+| consentCreate | app_name, support_email, internal | existing when checking a configured screen or after submission |
+| scopesAdd | empty | items lists missing scopes from before the write |
+| clientCreate | name, type, origin and redirect lists | client_id after verification |
+
+When checking an uncertain creation, a matching preview returns the project or client ID
+with `pending: true` and `reconciled: false`. Confirmed reconciliation reverses those flags.

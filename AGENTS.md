@@ -7,6 +7,8 @@ settings that have no public API. Unofficial; not affiliated with Google.
 
 | File | What it owns |
 |---|---|
+| `src/setup.rs` | Setup commands, validation, confirmation and read-back |
+| `src/setup.mjs` | Embedded form driver using Node 22 and playwright-core from the private setup runtime |
 | `src/main.rs` | the clap tree and dispatch |
 | `src/commands/*.rs` | one module per noun |
 | `src/api.rs` | the console's internal requests and the records read out of their answers |
@@ -41,7 +43,7 @@ settings that have no public API. Unofficial; not affiliated with Google.
 - **A write sends only what changes**, as the console's own page does: `branding set` names only
   the fields that differ from the read, and sends nothing when none do.
 - **Publishing status is the owner's decision**: refused without `--owner-approved`.
-- **Creating an OAuth client is out of scope**: Google returns its secret.
+- **Client creation** uses only the UI. Close the dialog by button role. Never inspect its contents or download anything.
 - **No personal data in the repository**: fixtures are invented (`tests/fixtures/README.md`), and
   `tests/no_personal_data.rs` scans every tracked file.
 - **Tests are offline**: no test starts Chrome (`GCONSOLE_CHROME=/nonexistent/chrome`) or reaches

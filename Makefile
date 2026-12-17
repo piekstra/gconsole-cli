@@ -17,6 +17,7 @@ release:
 	@$(SIGN)
 
 test:
+	node --test tests/setup.test.mjs
 	$(CARGO) test
 
 lint:
@@ -51,7 +52,7 @@ dev:
 SMOKE := $(CURDIR)/target/smoke
 HERMETIC := HOME=$(SMOKE)/home XDG_DATA_HOME=$(SMOKE)/data XDG_CONFIG_HOME=$(SMOKE)/config \
 	GCONSOLE_CHROME=/nonexistent/chrome
-SMOKE_COMMANDS := "auth login" "auth status" "auth logout" "browser start" "browser stop" "browser status" \
+SMOKE_COMMANDS := "project create" "api enable" "consent create" "scopes add" "clients create" "auth login" "auth status" "auth logout" "browser start" "browser stop" "browser status" \
 	"profiles list" "profiles add" "profiles rename" "profiles remove" "profiles leftovers" "audience show" "audience publish" "audience unpublish" "test-users list" "test-users add" \
 	"test-users remove" "scopes list" "branding show" "branding set" "clients list" "clients show" "clients origins add" \
 	"clients origins remove" "clients redirects add" "clients redirects remove" "config path" "config show" \

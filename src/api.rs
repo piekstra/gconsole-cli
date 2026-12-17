@@ -212,20 +212,74 @@ pub fn project_number(c: &mut Console, project: &str) -> Result<String, CliError
     Ok(n)
 }
 
-pub fn clients(c: &mut Console, project: &str) -> Result<Vec<Client>, CliError> {
+fn client_list(c: &mut Console, project: &str) -> Result<Value, CliError> {
     let number = project_number(c, project)?;
     let url = format!(
         "{CLIENT_AUTH_CONFIG}/v1/clients?projectNumber={number}&readMask=client_id,redirect_uris,post_message_origins,type,auth_type,creation_time,display_name&returnDisabledClients=false"
     );
-    let body = ok(
+    ok(
         &format!("listing {project}'s OAuth clients"),
         c.call("GET", &url, None)?,
-    )?;
+    )
+}
+
+pub fn clients(c: &mut Console, project: &str) -> Result<Vec<Client>, CliError> {
+    let body = client_list(c, project)?;
     Ok(body
         .get("clients")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Client::from_json).collect())
         .unwrap_or_default())
+}
+
+/// Creation needs evidence that no matching name was omitted from the list.
+pub fn setup_clients(c: &mut Console, project: &str) -> Result<Vec<Client>, CliError> {
+    complete_clients(&client_list(c, project)?)
+}
+
+fn complete_clients(body: &Value) -> Result<Vec<Client>, CliError> {
+    let bad = || CliError::Upstream("cannot establish client uniqueness from an incomplete list".into());
+    let object = body.as_object().ok_or_else(bad)?;
+    if object.is_empty() {
+        return Ok(Vec::new());
+    }
+    if object.get("nextPageToken").is_some_and(|v| v != "") {
+        return Err(bad());
+    }
+    let rows = body["clients"].as_array().ok_or_else(bad)?;
+    rows.iter()
+        .map(|v| {
+            for field in ["clientId", "displayName", "type"] {
+                if v[field].as_str().is_none_or(|s| s.trim().is_empty()) {
+                    return Err(bad());
+                }
+            }
+            for field in ["redirectUris", "postMessageOrigins"] {
+                if let Some(values) = v.get(field) {
+                    if !values.as_array().is_some_and(|a| a.iter().all(Value::is_string)) {
+                        return Err(bad());
+                    }
+                }
+            }
+            Client::from_json(v).ok_or_else(bad)
+        })
+        .collect()
+}
+
+#[test]
+fn creation_requires_a_complete_client_list() {
+    for invalid in [
+        json!(null),
+        json!({"clients":null}),
+        json!({"clients":{}}),
+        json!({"clients":[{"displayName":"Demo","type":"WEB"}]}),
+        json!({"clients":[],"nextPageToken":"more"}),
+    ] {
+        assert!(complete_clients(&invalid).is_err())
+    }
+    assert!(complete_clients(&json!({})).unwrap().is_empty());
+    let fixture = serde_json::from_str(include_str!("../tests/fixtures/clients_list.json")).unwrap();
+    assert_eq!(complete_clients(&fixture).unwrap().len(), 2);
 }
 
 pub fn update_client(c: &mut Console, project: &str, client: &Client) -> Result<(), CliError> {

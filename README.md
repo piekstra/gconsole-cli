@@ -6,13 +6,14 @@ A command line for the Google Cloud console settings that have no public API:
 
 | Setting (Google Auth Platform) | Commands |
 |---|---|
+| Cloud setup | `project create`, `api enable`, `consent create` |
 | Test users (Audience) | `test-users list`, `test-users add`, `test-users remove` |
 | User type, publishing status, test-user cap (Audience) | `audience show`, `audience publish`, `audience unpublish` |
-| Scopes (Data access) | `scopes list` |
+| Scopes (Data access) | `scopes list`, `scopes add` |
 | App name, support email, links, authorized domains (Branding) | `branding show`, `branding set` |
-| OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
+| OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients create`, `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
 
-Projects, enabled APIs, IAM and billing have public APIs: use `gcloud` for those.
+Use `gcloud` for IAM and billing.
 
 ## How it works
 
@@ -88,31 +89,63 @@ gconsole --profile work branding set --project demo-project-1 --home-page https:
   only what differs, and reads the branding back. A link off the authorized domains is a warning.
 - Google accepts publishing only once Branding is complete (home page and privacy policy on an
   authorized domain).
-- The project's consent screen must exist: run the console's "Get started" once (it asks the owner
-  to accept Google's API Services User Data Policy). Without it the commands exit 4.
+- Use `consent create` before changing branding, scopes or the audience.
 - A client change can take 5 minutes to a few hours to apply at Google.
 - `--profile <NAME>` is required by every command that uses a sign-in, and the profile must have
   been added (`profiles add`). There is no default profile, a lone profile is never picked, and
   no variable names one: without it the command exits 2 and lists the profiles there are.
   `profiles …`, `config path`, `config show` (the whole file), `info`, `completions` and
   `self-update` need none, and refuse one where they act on none.
-- `--project <ID>`, else the profile's `project` setting, names the Cloud project; with neither
-  the command exits 2. `--account` (default: the account recorded at sign-in) names the Google
+- Commands on an existing project use `--project <ID>` or the profile's project setting and exit
+  2 if both are missing. `project create` takes no project ID and returns the assigned ID. `--account` (default: the account recorded at sign-in) names the Google
   account. No variable sets either.
 - A profile's settings: `gconsole --profile <NAME> config set account|project|dir|port <VALUE>`.
 
-Not covered: creating an OAuth client (Google shows its new secret in the dialog after Create, and
-the CLI never handles a secret), changing scopes (read only), and the consent screen's logo.
+## Set up an app
+
+These commands use the English console on Unix. Put a trusted standalone Node 22+
+executable at `~/.local/state/gconsole-runtime/bin/node` and install the form driver with
+`npm install --prefix ~/.local/state/gconsole-runtime --ignore-scripts --no-bin-links playwright-core`. Tested with version 1.66.0.
+Use a private directory. Symlinks, paths writable by other users and macOS ACL allow entries are refused.
+
+Project names can contain up to 100 UTF-8 bytes. The initial duplicate check needs one
+page of Resource Manager results. Verification of a reserved ID searches up to 20 pages.
+If the initial list spans multiple pages and no submission is pending, check for duplicates
+before creating a project manually. For a pending submission, use reconciliation below.
+Choose a support address offered in Chrome's User support email list, such as the
+signed-in account or an eligible group it manages. This also sets the developer contact.
+
+Run one command at a time. Preview each step, then replace `--dry-run` with `--force` to
+apply it. Use the project ID returned after creation for the remaining steps.
+
+```sh
+gconsole --profile demo project create --name "Example app" --dry-run
+gconsole --profile demo api enable --project demo-project drive.googleapis.com --dry-run
+gconsole --profile demo consent create --project demo-project --app-name Demo --support-email owner@example.com --dry-run
+gconsole --profile demo scopes add --project demo-project https://www.googleapis.com/auth/drive.file --dry-run
+gconsole --profile demo clients create --project demo-project --type web --name Demo --origin https://app.example.org --redirect https://app.example.org/auth --dry-run
+```
+
+Consent defaults to External. Use `--internal` for an organization. The owner has 15 minutes
+to review the policy and press Create in Chrome. Use `branding set` for links and domains.
+Client names are limited to 100 UTF-8 bytes. For `--type desktop`, omit origins and redirects. **The dialog closes without saving the secret.**
+Use the console manually if you need the one-time secret. On exit 5 check the console before
+retrying, especially after creating a project or client. A pending client or project marker in the
+profile prevents a second submission while the list catches up. Repeat the preview to check the client or
+project ID. A preview leaves the marker in place. Repeat with `--reconcile --force`
+instead of `--dry-run` to confirm a match and clear the marker without submitting
+another creation. Only remove a marker manually after checking in Chrome that the
+original creation failed.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 2 | usage: no `--profile`, a bad address, origin, URI, link or domain, an unknown flag |
+| 2 | usage: no `--profile`, a bad address, origin, URI, link or domain, an unknown flag or missing setup runtime |
 | 3 | not signed in: run `gconsole --profile <NAME> auth login` |
 | 4 | not found: the project, or no client matches |
-| 5 | the console refused, or a write did not read back |
+| 5 | the form changed, the console refused, or a write did not read back |
 | 6 | confirmation required: `--force`, or `--owner-approved` for publishing |
 
 ## License
