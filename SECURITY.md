@@ -12,9 +12,10 @@
 
 Which account and which project a command acts on come from its own flags and the named
 profile's settings: no environment variable picks a profile, an account or a project. The setup commands
-execute Node from PATH and load Playwright from PLAYWRIGHT_DIR. Both run with control of
-the signed-in Chrome session. Use only trusted executables and dependencies in directories
-other users cannot modify. Check inherited paths before starting setup.
+run Node and playwright-core from a dedicated `~/.local/state/gconsole-runtime` folder.
+They control the signed-in browser. Install trusted copies only. The command clears the
+child environment and checks ownership, permissions and symlinks before loading code.
+A pending client marker encodes the project and client name in its filename and holds no content.
 
 gconsole stores no token and reads nothing from the keychain itself.
 

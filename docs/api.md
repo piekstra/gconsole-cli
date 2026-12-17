@@ -42,8 +42,8 @@ dismisses the dialog and Rust checks the client list for a unique name, type, or
 The embedded Node module follows the English controls observed by oauth-app.mjs. It opens
 a fresh tab in the selected profile with authuser and the project, where applicable.
 Project creation checks the resource manager for the exact name and proposed ID. API enablement
-checks the service metrics route. Consent setup waits for the owner to submit, then checks
-GetBrandInfo for the name, support email and audience. Scope additions skip existing entries
+requires the service metrics route and a visible Disable API button. A later failure reports the verified services and the first failed service with reason `partial_application`. Consent setup waits for the owner to submit, then checks
+GetBrandInfo for the name, support email, developer contact and audience. Scope additions skip existing entries
 and check GetScopesInfo. The contact field is filled with the support address.
 Offline fixtures exercise these paths. Live setup has not been tested in this version.
 

@@ -96,15 +96,23 @@ gconsole --profile work branding set --project demo-project-1 --home-page https:
   no variable names one: without it the command exits 2 and lists the profiles there are.
   `profiles …`, `config path`, `config show` (the whole file), `info`, `completions` and
   `self-update` need none, and refuse one where they act on none.
-- `--project <ID>`, else the profile's `project` setting, names the Cloud project; with neither
-  the command exits 2. `--account` (default: the account recorded at sign-in) names the Google
+- Commands on an existing project use `--project <ID>` or the profile's project setting and exit
+  2 if both are missing. `project create` takes no project ID and returns the assigned ID. `--account` (default: the account recorded at sign-in) names the Google
   account. No variable sets either.
 - A profile's settings: `gconsole --profile <NAME> config set account|project|dir|port <VALUE>`.
 
 ## Set up an app
 
-These five commands need Node 22 or newer and an absolute `PLAYWRIGHT_DIR` pointing to a
-trusted folder with Playwright or playwright-core in node_modules. Use the English console.
+These commands use the English console on Unix. Put a trusted standalone Node 22+
+executable at `~/.local/state/gconsole-runtime/bin/node` and install the form driver with
+`npm install --prefix ~/.local/state/gconsole-runtime --ignore-scripts --no-bin-links playwright-core`. Tested with version 1.66.0.
+Use a private directory. Symlinks and paths writable by other users are refused.
+
+Project creation needs a single page of Resource Manager results to check names.
+If the list spans multiple pages, check for duplicates and create the project manually.
+Choose a support address offered in Chrome's User support email list, such as the
+signed-in account or an eligible group it manages. This also sets the developer contact.
+
 Run one command at a time. Preview each step, then replace `--dry-run` with `--force` to
 apply it. Use the project ID returned after creation for the remaining steps.
 
@@ -120,7 +128,10 @@ Consent defaults to External. Use `--internal` for an organization. The owner ha
 to review the policy and press Create in Chrome. Use `branding set` for links and domains.
 For `--type desktop`, omit origins and redirects. **The dialog closes without saving the secret.**
 Use the console manually if you need the one-time secret. On exit 5 check the console before
-retrying, especially after creating a project or client.
+retrying, especially after creating a project or client. A pending client marker in the
+profile prevents a second submission while the list catches up. Run the same preview
+to reconcile a matching client. Only remove the named marker manually after checking
+in Chrome that no client was created.
 
 ## Exit codes
 

@@ -5,7 +5,10 @@ use clap::{Args, Subcommand};
 use gconsole::{api, config::check_email, plan};
 use pk_cli_core::{confirm, output, CliError};
 use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Subcommand)]
 pub enum ProjectCmd {
@@ -118,7 +121,8 @@ fn plan_step(step: &Step<'_>) -> Result<(&'static str, Value, Vec<String>), CliE
         }
         Step::Api(items) => {
             for svc in items {
-                if !svc.ends_with(".googleapis.com")
+                if svc.len() > 253
+                    || !svc.ends_with(".googleapis.com")
                     || svc.split('.').any(|s| {
                         s.is_empty()
                             || !s
@@ -177,6 +181,7 @@ fn consent_matches(info: &Value, app: &str, email: &str, internal: bool) -> bool
     let brand = api::branding_of(info);
     api::audience_of(info, None).user_type == if internal { "internal" } else { "external" }
         && brand.app_name.as_deref() == Some(app)
+        && brand.developer_contacts.iter().any(|v| v.eq_ignore_ascii_case(email))
         && brand.support_email.is_some_and(|e| e.eq_ignore_ascii_case(email))
 }
 fn includes_scopes(after: &[api::Scope], items: &[String]) -> bool {
@@ -226,13 +231,22 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
         }
     };
     let mut console = ctx.console(project)?;
+    let mut marker = None;
     if let Step::Client(a) = step {
-        if api::clients(&mut console, p)?
-            .iter()
-            .any(|c| c.display_name.as_deref() == Some(&a.name))
-        {
-            return Err(CliError::Usage("a client with that name already exists".into()));
+        let pending = client_marker(&ctx.profile()?.dir, p, &a.name)?;
+        let clients = api::clients(&mut console, p)?;
+        if clients.iter().any(|c| c.display_name.as_deref() == Some(&a.name)) {
+            if pending.exists() && verify_client(&clients, a).is_ok() {
+                fs::remove_file(&pending).map_err(|_| uncertain_client(&pending))?;
+            }
+            return Err(CliError::Usage(
+                "a client with that name already exists. Use clients show to inspect it".into(),
+            ));
         }
+        if pending.try_exists().unwrap_or(true) {
+            return Err(uncertain_client(&pending));
+        }
+        marker = Some(pending);
     }
     if let Step::Scopes(_) = step {
         let before = api::scopes(&mut console, p)?;
@@ -240,9 +254,16 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
     }
     let mut result = json!({"command":command,"project":project,"dry_run":dry,"options":opts,"items":rest});
     if !matches!(step, Step::Scopes(_)) || !rest.is_empty() {
-        let form = form(
-            &json!({"command":command,"opts":opts,"project":project,"account":console.account,"port":console.running.port(),"rest":rest,"dry":dry}),
-        )?;
+        let mut request = json!({"command":command,"opts":opts,"project":project,"account":console.account,
+            "port":console.running.port(),"rest":rest,"dry":dry,"marker":marker});
+        let form = if matches!(step, Step::Api(_)) {
+            enable_services(&mut request, &rest, form)?
+        } else {
+            form(&request).map_err(|error| match &marker {
+                Some(path) if path.exists() => uncertain_client(path),
+                _ => error,
+            })?
+        };
         match step {
             Step::Project(_) => {
                 let id = form["project"].as_str().ok_or_else(mismatch)?;
@@ -251,23 +272,19 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
                 }
                 result["project"] = json!(gconsole::config::project_id(id).map_err(|_| mismatch())?);
             }
-            Step::Api(_) => {
-                let rows = form["apis"].as_array().ok_or_else(mismatch)?;
-                if rows.len() != rest.len()
-                    || !rows.iter().zip(&rest).all(|(row, svc)| {
-                        row["service"].as_str() == Some(svc)
-                            && (row["enabled"] == true || (dry && row["would_enable"] == true))
-                    })
-                {
-                    return Err(mismatch());
-                }
-                result["apis"] = json!(rows);
-            }
+            Step::Api(_) => result["apis"] = form["apis"].clone(),
             Step::Client(a) if !dry => {
-                result["client_id"] = json!(verify_client(
-                    &api::clients(&mut console, p).map_err(|_| mismatch())?,
-                    a
-                )?)
+                let pending = marker.as_deref().expect("clients reserve a name");
+                let mut rows = api::clients(&mut console, p).map_err(|_| uncertain_client(pending))?;
+                for delay in [2, 4, 8] {
+                    if rows.iter().any(|c| c.display_name.as_deref() == Some(&a.name)) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_secs(delay));
+                    rows = api::clients(&mut console, p).map_err(|_| uncertain_client(pending))?;
+                }
+                result["client_id"] = json!(verify_client(&rows, a).map_err(|_| uncertain_client(pending))?);
+                fs::remove_file(pending).map_err(|_| uncertain_client(pending))?;
             }
             Step::Scopes(items) if !dry => {
                 let after = api::scopes(&mut console, p).map_err(|_| mismatch())?;
@@ -278,6 +295,9 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
             Step::Consent(a) if !dry || form["existing"] == true => {
                 let info = api::brand_info(&mut console, p).map_err(|_| mismatch())?;
                 if !consent_matches(&info, &a.app_name, &a.email, a.internal) {
+                    if form["existing"] == true {
+                        return Err(CliError::Usage("the existing consent screen differs. Inspect branding show and audience show. Use branding set for supported edits".into()));
+                    }
                     return Err(mismatch());
                 }
                 result["existing"] = json!(form["existing"] == true);
@@ -293,17 +313,17 @@ fn form(request: &Value) -> Result<Value, CliError> {
     if request["command"] == "consentCreate" && request["dry"] == false {
         eprintln!("If setup opens the policy step, review the terms and press Create in Chrome within 15 minutes.");
     }
-    let mut child = Command::new("node")
+    let base = runtime()?;
+    let mut child = Command::new(base.join("bin/node"))
+        .env_clear()
+        .env("PLAYWRIGHT_DIR", &base)
+        .current_dir(&base)
         .args([
             "--input-type=module",
             "-e",
             concat!(include_str!("setup.mjs"), "\nawait main();"),
         ])
         .stderr(Stdio::null())
-        .env_remove("NODE_DEBUG")
-        .env_remove("DEBUG")
-        .env_remove("PWDEBUG")
-        .env_remove("NODE_OPTIONS")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -313,12 +333,23 @@ fn form(request: &Value) -> Result<Value, CliError> {
         let _ = child.wait();
         return Err(unavailable());
     }
-    let out = child.wait_with_output().map_err(|_| mismatch())?;
+    let seconds = match request["command"].as_str() {
+        Some("consentCreate") => 1080,
+        Some("scopesAdd") => 180 + 60 * request["rest"].as_array().map_or(0, Vec::len) as u64,
+        Some("projectCreate") => 360,
+        _ => 240,
+    };
+    let out = bounded(child, Duration::from_secs(seconds)).map_err(|_| {
+        CliError::Upstream(
+            "setup timed out or stopped. The write may have succeeded. Do not repeat it until verified in the console"
+                .into(),
+        )
+    })?;
     decode(out.status.code(), &out.stdout, request["command"] == "projectCreate")
 }
 
 fn unavailable() -> CliError {
-    CliError::Usage("setup needs Node 22 and an absolute PLAYWRIGHT_DIR containing Playwright".into())
+    CliError::Usage("setup requires a private gconsole-runtime with Node 22+ and playwright-core. See README".into())
 }
 
 fn decode(code: Option<i32>, bytes: &[u8], project: bool) -> Result<Value, CliError> {
@@ -393,11 +424,14 @@ mod guards {
     }
     #[test]
     fn reads() {
-        let info = json!({"brand":{"displayName":"Demo","supportEmail":"Owner@example.org"},"brandPolicy":{"visibility":"EXTERNAL"}});
+        let info = json!({"brand":{"displayName":"Demo","supportEmail":"Owner@example.org"},"brandPolicy":{"visibility":"EXTERNAL","developerEmails":["OWNER@example.org"]}});
         assert!(consent_matches(&info, "Demo", "owner@example.org", false));
         assert!(!consent_matches(&info, "Demo", "owner@example.org", true));
         assert!(!consent_matches(&info, "Demo", "other@example.org", false));
         assert!(!consent_matches(&info, "Other", "owner@example.org", false));
+        let mut other = info.clone();
+        other["brandPolicy"]["developerEmails"] = json!(["other@example.org"]);
+        assert!(!consent_matches(&other, "Demo", "owner@example.org", false));
         let rows = [api::Scope {
             scope: "openid".into(),
             description: None,
@@ -415,5 +449,146 @@ mod guards {
             .unwrap_err()
             .to_string()
             .contains("Do not submit"));
+    }
+}
+
+fn client_marker(dir: &Path, project: &str, name: &str) -> Result<PathBuf, CliError> {
+    use std::fmt::Write;
+    if name.len() > 100 {
+        return Err(CliError::Usage("client name exceeds 100 bytes".into()));
+    }
+    let mut key = format!(".pending-{project}-");
+    for byte in name.bytes() {
+        write!(key, "{byte:02x}").expect("string write")
+    }
+    Ok(dir.join(key))
+}
+fn uncertain_client(path: &Path) -> CliError {
+    CliError::Upstream(format!("creation is unresolved. Check clients list. If the client appears, repeat the preview to reconcile it. Only after confirming it was never created, remove the empty marker {}",path.display()))
+}
+fn enable_services(
+    request: &mut Value,
+    services: &[String],
+    mut call: impl FnMut(&Value) -> Result<Value, CliError>,
+) -> Result<Value, CliError> {
+    let mut rows = vec![];
+    for (i, service) in services.iter().enumerate() {
+        request["rest"] = json!([service]);
+        let next = call(request).and_then(|v| {
+            let row = &v["apis"][0];
+            if row["service"] != *service
+                || !(row["enabled"] == true || request["dry"] == true && row["would_enable"] == true)
+            {
+                return Err(mismatch());
+            }
+            Ok(row.clone())
+        });
+        match next {
+            Ok(row) => rows.push(row),
+            Err(_) if i > 0 && request["dry"] == false => {
+                return Err(CliError::Upstream(format!(
+                    "could not verify {service}. Verified {}",
+                    services[..i].join(", ")
+                ))
+                .because(pk_cli_core::Reason::Provider("partial_application"))
+                .with_remedy("check remaining services with api enable --dry-run"))
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(json!({"apis":rows}))
+}
+
+fn bounded(mut child: std::process::Child, limit: Duration) -> std::io::Result<std::process::Output> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn trusted(path: &Path, recursive: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::symlink_metadata(path)?;
+    // SAFETY: geteuid has no preconditions.
+    if m.file_type().is_symlink() || (m.uid() != 0 && m.uid() != unsafe { libc::geteuid() }) || m.mode() & 0o022 != 0 {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    if recursive && m.is_dir() {
+        for entry in fs::read_dir(path)? {
+            trusted(&entry?.path(), true)?
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn runtime() -> Result<PathBuf, CliError> {
+    let base = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(unavailable)?
+        .join(".local/state/gconsole-runtime");
+    for ancestor in base.ancestors() {
+        trusted(ancestor, false).map_err(|_| unavailable())?
+    }
+    for part in ["bin", "bin/node", "node_modules", "node_modules/playwright-core"] {
+        trusted(&base.join(part), part.ends_with("playwright-core")).map_err(|_| unavailable())?
+    }
+    Ok(base)
+}
+#[cfg(not(unix))]
+fn runtime() -> Result<PathBuf, CliError> {
+    Err(unavailable())
+}
+
+#[cfg(test)]
+mod setup_safety {
+    use super::*;
+    #[test]
+    fn partial() {
+        let error = enable_services(&mut json!({"dry":false}), &["one".into(), "two".into()], |req| {
+            if req["rest"][0] == "one" {
+                Ok(json!({"apis":[{"service":"one","enabled":true}]}))
+            } else {
+                Err(mismatch())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(error.exit_code(), 5);
+        assert!(error.to_string().contains("two"));
+        assert!(error.to_string().contains("one"));
+    }
+    #[test]
+    #[cfg(unix)]
+    fn refuse_shared_or_linked_runtime() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("setup-runtime-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        trusted(&dir, true).unwrap();
+        symlink("missing", dir.join("module")).unwrap();
+        assert!(trusted(&dir, true).is_err());
+        fs::remove_file(dir.join("module")).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(trusted(&dir, true).is_err());
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    #[cfg(unix)]
+    fn reap() {
+        let c = Command::new("sleep").arg("30").spawn().unwrap();
+        assert_eq!(
+            bounded(c, Duration::from_millis(5)).unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut
+        );
     }
 }

@@ -2,12 +2,20 @@
 // independent API reads. Never forward browser diagnostics or dialog text.
 import { createRequire } from 'node:module';
 import { join, isAbsolute } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const CONSOLE = 'https://console.cloud.google.com';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function submit(page, {command, project: P, account, dry, opts, rest}) {
+export function namedProjects([headers, ...rows], name) {
+  const labels = headers.map(h => h.toLowerCase().trim());
+  const col = re => labels.findIndex(label => re.test(label));
+  const n = col(/^(project )?name$/), id = col(/^(project )?id$/);
+  if (n < 0 || id < 0 || rows.some(row => !row[n] || !row[id])) throw {code:4};
+  return rows.filter(row => row[n] === name).map(row => row[id]);
+}
+
+export async function submit(page, {command, project: P, account, dry, opts, rest, marker}) {
   let submitted = false;
   function fail(code, message) {
     throw {code, message};
@@ -59,8 +67,7 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     const next = page.getByRole('button', { name: /next page/i });
     if ((await next.count()) && (await next.first().isEnabled())) fail(4, 'the project list has more than one page, so the name cannot be checked; look for it in the console');
     const rows = await page.locator('table:visible tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td,th')].map((c) => c.innerText.trim())));
-    const ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
-    return rows.filter((cells) => cells.includes(name)).map((cells) => cells.find((c) => c !== name && ID.test(c)) || '(id not shown)');
+    return namedProjects(rows, name);
   }
 
   async function projectCreate(page) {
@@ -89,12 +96,13 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     const out = [];
     for (const svc of rest) {
       await go(page, `/apis/api/${svc}/metrics`);
-      const enabled = () => {
+      const enabled = async () => {
         const url = new URL(page.url());
         return url.origin === CONSOLE && url.pathname === `/apis/api/${svc}/metrics`
-          && url.searchParams.get('project') === P;
+          && url.searchParams.get('project') === P
+          && await page.getByRole('button', {name:/^Disable( this)? API$/i}).first().isVisible();
       };
-      if (enabled()) {
+      if (await enabled()) {
         out.push({ service: svc, enabled: true, already: true });
         continue;
       }
@@ -109,7 +117,7 @@ export async function submit(page, {command, project: P, account, dry, opts, res
       for (let i = 0; i < 30 && !on; i++) {
         await sleep(3000);
         await dismissOffers(page);
-        on = enabled();
+        on = await enabled();
       }
       if (!on) fail(5, `${svc} did not turn on within 90 seconds`);
       out.push({ service: svc, enabled: true });
@@ -219,8 +227,11 @@ export async function submit(page, {command, project: P, account, dry, opts, res
       if (values.join('\n') !== want.join('\n')) fail(4, `the URI fields read ${JSON.stringify(values)}, not ${JSON.stringify(want)}`);
     }
     if (dry) return ({ command, project: P, dry_run: true, type: opts.type, name: opts.name, origins: opts.origin, redirect_uris: opts.redirect });
+    const create = await need(form.getByRole('button', { name: 'Create', exact: true }), 'Create button');
+    // Reserve before the click, even if the browser disconnects during it.
+    writeFileSync(marker, '', {flag:'wx', mode:0o600});
     submitted = true;
-    await (await need(form.getByRole('button', { name: 'Create', exact: true }), 'Create button')).click();
+    await create.click();
     // Never inspect the creation response, text or downloads.
     const close = await need(page.getByRole('dialog').getByRole('button', { name: /^(OK|Close|Done)$/ }), 'the dialog\'s close button', 30000);
     await close.click();
@@ -241,15 +252,16 @@ export async function main() {
     const base = process.env.PLAYWRIGHT_DIR;
     if (Number(process.versions.node.split(".")[0]) < 22 || !base || !isAbsolute(base)) throw {code: 8};
     const require = createRequire(join(base, 'package.json'));
-    let chromium;
-    for (const name of ['playwright', 'playwright-core']) {
-      try { chromium = require(join(base, 'node_modules', name)).chromium; break; } catch {}
-    }
+    const {chromium} = require(join(base, 'node_modules', 'playwright-core'));
     if (!chromium) throw {code: 8};
     const browser = await chromium.connectOverCDP('http://localhost:' + request.port, {timeout: 20000});
     page = await browser.contexts()[0].newPage();
     const result = await submit(page, request);
-    await new Promise(resolve => process.stdout.write(JSON.stringify(result), resolve));
+    // Keep the pipe bounded. Rust already holds every user-supplied option.
+    const output = request.command === 'projectCreate'
+      ? {project:result.project, created:result.created}
+      : request.command === 'apiEnable' ? {apis:result.apis} : {existing:result.existing};
+    await new Promise(resolve => process.stdout.write(JSON.stringify(output), resolve));
   } catch (e) {
     process.exitCode = [2,3,5,8].includes(e.code) ? e.code : 4;
   } finally {

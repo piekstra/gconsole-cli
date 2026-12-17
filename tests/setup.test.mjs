@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {submit} from '../src/setup.mjs';
+import {mkdtempSync, rmSync, existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {namedProjects,submit} from '../src/setup.mjs';
 
 // A closed set of controls. Reading the dialog, taking a screenshot or
 // requesting a download would call a method this fake does not implement.
@@ -13,7 +16,7 @@ function fixture() {
     getAttribute: async () => 'false', waitFor: async () => {},
     click: async () => events.push(label), fill: async () => {}, press: async () => {},
     check: async () => events.push(label), count: async () => label.includes('next page') ? 0 : 1,
-    innerText: async () => 'Project ID: demo-project', evaluateAll: async () => [],
+    innerText: async () => 'Project ID: demo-project', evaluateAll: async () => [['Name','ID']], isVisible: async () => true,
     allInnerTexts: async () => ['owner@example.com'], filter: () => control(label),
     isChecked: async () => false,
   });
@@ -31,27 +34,56 @@ for (const command of ['projectCreate','clientCreate','consentCreate','scopesAdd
     assert.ok(!events.some(e => /Create|Save|Update|User Data Policy|enable this API/.test(e)));
   });
 }
-test('client creation only dismisses the dialog', async () => {
+test('client creation only dismisses the dialog', async t => {
+  const marker = pending(t);
   const {page,events} = fixture();
-  assert.deepEqual(await submit(page,{...request,command:'clientCreate',dry:false}),{});
+  assert.deepEqual(await submit(page,{...request,command:'clientCreate',dry:false,marker}),{});
   assert.deepEqual(events.slice(-2),['Create','/^(OK|Close|Done)$/']);
 });
-test('a redirect to another project refuses the write before touching controls', async () => {
+test('a redirect to another project refuses the write before touching controls', async t => {
+  const marker = pending(t);
   const {page,events} = fixture();
   page.url = () => 'https://console.cloud.google.com/auth/clients/create?project=other-project';
-  await assert.rejects(submit(page,{...request,command:'clientCreate',dry:false}),{code:4});
+  await assert.rejects(submit(page,{...request,command:'clientCreate',dry:false,marker}),{code:4});
   assert.deepEqual(events,[]);
 });
 test('duplicate project names stop before the form', async () => {
   const {page,events} = fixture();
   page.locator = () => ({first: () => ({waitFor: async () => {}}),
-    evaluateAll: async () => [['Demo','demo-project']]});
+    evaluateAll: async () => [['Name','ID'],['Demo','demo-project']]});
   await assert.rejects(submit(page,{...request,command:'projectCreate',project:null,dry:false}),{code:2});
   assert.deepEqual(events,[]);
 });
-test('a missing dialog after Create signals an uncertain write', async () => {
+test('a missing dialog after Create signals an uncertain write', async t => {
+  const marker = pending(t);
   const {page} = fixture();
   const role = page.getByRole;
   page.getByRole = (r,o) => r === 'dialog' ? {} : role(r,o);
-  await assert.rejects(submit(page,{...request,command:'clientCreate',dry:false}),{code:5});
+  await assert.rejects(submit(page,{...request,command:'clientCreate',dry:false,marker}),{code:5});
+});
+
+function pending(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'setup-'));
+  t.after(() => rmSync(dir, {recursive:true}));
+  return join(dir,'pending');
+}
+test('a pending client cannot be submitted twice', async t => {
+  const marker = pending(t);
+  const {page,events} = fixture();
+  const live = {...request,command:'clientCreate',dry:false,marker};
+  await submit(page,live);
+  assert.ok(existsSync(marker));
+  await assert.rejects(submit(page,live));
+  assert.equal(events.filter(e => e === 'Create').length,1);
+});
+test('project names and IDs are distinct columns', () => {
+  const rows = [['Project ID','Name'],['demo-project','demo-project'],['demo-other','Other']];
+  assert.deepEqual(namedProjects(rows,'demo-project'),['demo-project']);
+  assert.deepEqual(namedProjects(rows,'demo-other'),[]);
+});
+test('the metrics URL alone does not verify a service', async () => {
+  const {page} = fixture();
+  page.getByRole = () => ({first:()=>({isVisible:async()=>false})});
+  page.locator = () => ({first:()=>({waitFor:async()=>{throw Error()}})});
+  await assert.rejects(submit(page,{...request,command:'apiEnable'}),{code:4});
 });
