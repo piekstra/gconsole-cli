@@ -444,7 +444,9 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(ctx, *focus),
         Command::Browser(BrowserCmd::Stop) => commands::browser::stop(ctx),
         Command::Browser(BrowserCmd::Status) => commands::browser::status(ctx),
-        Command::Project(ProjectCmd::Create { name, write }) => setup::run(ctx, None, Step::Project(name), write),
+        Command::Project(ProjectCmd::Create { name, write, reconcile }) => {
+            setup::run(ctx, None, Step::Project(name, *reconcile), write)
+        }
         Command::Api(ApiCmd::Enable(a)) => setup::run(ctx, Some(&project(&a.project)?), Step::Api(&a.items), &a.write),
         Command::Consent(ConsentCmd::Create(a)) => {
             setup::run(ctx, Some(&project(&a.project)?), Step::Consent(a), &a.write)

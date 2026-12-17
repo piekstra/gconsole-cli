@@ -17,6 +17,9 @@ pub enum ProjectCmd {
     Create {
         #[arg(long)]
         name: String,
+        /// Verify an earlier submission and clear its marker without creating anything.
+        #[arg(long)]
+        reconcile: bool,
         #[command(flatten)]
         write: WriteArgs,
     },
@@ -63,8 +66,12 @@ pub struct NewClient {
     pub project: ProjectArg,
     #[arg(long="type",value_parser=["web","desktop"])]
     kind: String,
+    /// Client display name, up to 100 UTF-8 bytes.
     #[arg(long)]
     name: String,
+    /// Verify an earlier submission and clear its marker without creating anything.
+    #[arg(long)]
+    reconcile: bool,
     #[arg(long)]
     origin: Vec<String>,
     #[arg(long)]
@@ -73,7 +80,7 @@ pub struct NewClient {
     pub write: WriteArgs,
 }
 pub enum Step<'a> {
-    Project(&'a str),
+    Project(&'a str, bool),
     Api(&'a [String]),
     Consent(&'a NewConsent),
     Scopes(&'a [String]),
@@ -115,7 +122,7 @@ fn verify_client(rows: &[api::Client], a: &NewClient) -> Result<String, CliError
 
 fn plan_step(step: &Step<'_>) -> Result<(&'static str, Value, Vec<String>), CliError> {
     let (command, opts, mut rest) = match *step {
-        Step::Project(n) => {
+        Step::Project(n, _) => {
             name(n)?;
             ("projectCreate", json!({"name":n}), vec![])
         }
@@ -194,7 +201,9 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
     let p = project.unwrap_or_default();
     if !dry {
         let prompt = match step {
-            Step::Project(n) => format!("Create project {n}?"),
+            Step::Project(n, true) => format!("Verify project {n} and clear its pending marker?"),
+            Step::Client(a) if a.reconcile => format!("Verify client {} on {p} and clear its pending marker?", a.name),
+            Step::Project(n, _) => format!("Create project {n}?"),
             Step::Api(_) => format!("Enable {} on {p}?", rest.join(", ")),
             Step::Consent(a) => format!(
                 "Set up {} on {p} with {} for {} users?",
@@ -231,20 +240,41 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
         }
     };
     let mut console = ctx.console(project)?;
+    let mut result = json!({"command":command,"project":project,"dry_run":dry,"options":opts,"items":rest});
     let mut marker = None;
+    let mut proposed = None;
+    if let Step::Project(n, reconcile) = step {
+        let path = client_marker(&ctx.profile()?.dir, "project", n)?.with_extension("project");
+        if path.try_exists().map_err(|_| mismatch())? {
+            let id = fs::read_to_string(&path).map_err(|_| pending_project(&path))?;
+            proposed = Some(gconsole::config::project_id(&id).map_err(|_| pending_project(&path))?);
+            if !dry && !reconcile {
+                return Err(pending_project(&path));
+            }
+        } else if reconcile {
+            return Err(CliError::Usage("no pending project to reconcile".into()));
+        }
+        marker = Some(path);
+    }
     if let Step::Client(a) = step {
         let pending = client_marker(&ctx.profile()?.dir, p, &a.name)?;
         let clients = api::clients(&mut console, p)?;
-        if clients.iter().any(|c| c.display_name.as_deref() == Some(&a.name)) {
-            if pending.exists() && verify_client(&clients, a).is_ok() {
-                fs::remove_file(&pending).map_err(|_| uncertain_client(&pending))?;
+        if pending.try_exists().map_err(|_| uncertain_client(&pending))? {
+            if !dry && !a.reconcile {
+                return Err(uncertain_client(&pending));
             }
+            result["client_id"] = json!(verify_client(&clients, a).map_err(|_| uncertain_client(&pending))?);
+            finish_pending(&pending, dry, &mut result)?;
+            output::emit_one(ctx.common.json, "console-setup", result);
+            return Ok(());
+        }
+        if a.reconcile {
+            return Err(CliError::Usage("no pending client to reconcile".into()));
+        }
+        if clients.iter().any(|c| c.display_name.as_deref() == Some(&a.name)) {
             return Err(CliError::Usage(
                 "a client with that name already exists. Use clients show to inspect it".into(),
             ));
-        }
-        if pending.try_exists().unwrap_or(true) {
-            return Err(uncertain_client(&pending));
         }
         marker = Some(pending);
     }
@@ -252,25 +282,38 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
         let before = api::scopes(&mut console, p)?;
         rest.retain(|s| !before.iter().any(|c| &c.scope == s));
     }
-    let mut result = json!({"command":command,"project":project,"dry_run":dry,"options":opts,"items":rest});
+    result["items"] = json!(rest);
     if !matches!(step, Step::Scopes(_)) || !rest.is_empty() {
         let mut request = json!({"command":command,"opts":opts,"project":project,"account":console.account,
-            "port":console.running.port(),"rest":rest,"dry":dry,"marker":marker});
+            "port":console.running.port(),"rest":rest,"dry":dry,"marker":marker,"proposed":proposed});
         let form = if matches!(step, Step::Api(_)) {
             enable_services(&mut request, &rest, form)?
         } else {
             form(&request).map_err(|error| match &marker {
+                Some(path) if path.exists() && matches!(step, Step::Project(..)) => pending_project(path),
                 Some(path) if path.exists() => uncertain_client(path),
                 _ => error,
             })?
         };
         match step {
-            Step::Project(_) => {
+            Step::Project(..) => {
                 let id = form["project"].as_str().ok_or_else(mismatch)?;
-                if !dry && form["created"] != true {
+                if proposed
+                    .as_deref()
+                    .is_some_and(|expected| expected != id || form["reconciled"] != true)
+                {
+                    return Err(mismatch());
+                }
+                if !dry && proposed.is_none() && form["created"] != true {
                     return Err(mismatch());
                 }
                 result["project"] = json!(gconsole::config::project_id(id).map_err(|_| mismatch())?);
+                let path = marker.as_deref().expect("project reservation");
+                if proposed.is_some() {
+                    finish_pending(path, dry, &mut result)?;
+                } else if !dry {
+                    fs::remove_file(path).map_err(|_| pending_project(path))?;
+                }
             }
             Step::Api(_) => result["apis"] = form["apis"].clone(),
             Step::Client(a) if !dry => {
@@ -314,7 +357,10 @@ fn form(request: &Value) -> Result<Value, CliError> {
         eprintln!("If setup opens the policy step, review the terms and press Create in Chrome within 15 minutes.");
     }
     let base = runtime()?;
-    let mut child = Command::new(base.join("bin/node"))
+    let tab = gconsole::page::Tab::open(request["port"].as_u64().ok_or_else(mismatch)? as u16)?;
+    let mut request = request.clone();
+    request["target"] = json!(tab.target_id());
+    let child = Command::new(base.join("bin/node"))
         .env_clear()
         .env("PLAYWRIGHT_DIR", &base)
         .current_dir(&base)
@@ -328,18 +374,13 @@ fn form(request: &Value) -> Result<Value, CliError> {
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| unavailable())?;
-    if serde_json::to_writer(child.stdin.take().expect("stdin is piped"), request).is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(unavailable());
-    }
     let seconds = match request["command"].as_str() {
         Some("consentCreate") => 1080,
         Some("scopesAdd") => 180 + 60 * request["rest"].as_array().map_or(0, Vec::len) as u64,
         Some("projectCreate") => 360,
         _ => 240,
     };
-    let out = bounded(child, Duration::from_secs(seconds)).map_err(|_| {
+    let out = bounded(child, Duration::from_secs(seconds), request.clone()).map_err(|_| {
         CliError::Upstream(
             "setup timed out or stopped. The write may have succeeded. Do not repeat it until verified in the console"
                 .into(),
@@ -381,6 +422,7 @@ mod tests {
         let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/clients_list.json")).unwrap();
         let row = api::Client::from_json(&fixture["clients"][0]).unwrap();
         let mut a = NewClient {
+            reconcile: false,
             project: ProjectArg { project: None },
             write: WriteArgs {
                 dry_run: false,
@@ -464,7 +506,7 @@ fn client_marker(dir: &Path, project: &str, name: &str) -> Result<PathBuf, CliEr
     Ok(dir.join(key))
 }
 fn uncertain_client(path: &Path) -> CliError {
-    CliError::Upstream(format!("creation is unresolved. Check clients list. If the client appears, repeat the preview to reconcile it. Only after confirming it was never created, remove the empty marker {}",path.display()))
+    CliError::Upstream(format!("creation is unresolved. Check clients list. If the client appears, preview it with --dry-run and verify with --reconcile. Only after confirming it was never created, remove the empty marker {}",path.display()))
 }
 fn enable_services(
     request: &mut Value,
@@ -485,7 +527,7 @@ fn enable_services(
         });
         match next {
             Ok(row) => rows.push(row),
-            Err(_) if i > 0 && request["dry"] == false => {
+            Err(_) if request["dry"] == false && rows.iter().any(|row| row["already"] != true) => {
                 return Err(CliError::Upstream(format!(
                     "could not verify {service}. Verified {}",
                     services[..i].join(", ")
@@ -499,12 +541,41 @@ fn enable_services(
     Ok(json!({"apis":rows}))
 }
 
-fn bounded(mut child: std::process::Child, limit: Duration) -> std::io::Result<std::process::Output> {
+fn pending_project(path: &Path) -> CliError {
+    CliError::Upstream(format!("project creation is pending. Do not resubmit. Check with --dry-run and use --reconcile once the ID appears. Only after confirming creation failed, remove {}",path.display()))
+}
+
+fn finish_pending(path: &Path, dry: bool, result: &mut Value) -> Result<(), CliError> {
+    if !dry {
+        fs::remove_file(path).map_err(|_| CliError::Upstream("verified but could not clear the reservation".into()))?
+    }
+    result["pending"] = json!(dry);
+    result["reconciled"] = json!(!dry);
+    Ok(())
+}
+
+fn bounded(mut child: std::process::Child, limit: Duration, request: Value) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
     let deadline = Instant::now() + limit;
+    let input = child.stdin.take().expect("piped stdin");
+    let output = child.stdout.take().expect("piped stdout");
+    let writer = std::thread::spawn(move || serde_json::to_writer(input, &request));
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        output.take(65536).read_to_end(&mut bytes).map(|_| bytes)
+    });
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return child.wait_with_output(),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            Ok(Some(status)) if reader.is_finished() && writer.is_finished() => {
+                writer.join().map_err(|_| std::io::ErrorKind::BrokenPipe)??;
+                let stdout = reader.join().map_err(|_| std::io::ErrorKind::BrokenPipe)??;
+                return Ok(std::process::Output {
+                    status,
+                    stdout,
+                    stderr: vec![],
+                });
+            }
+            Ok(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -554,6 +625,28 @@ fn runtime() -> Result<PathBuf, CliError> {
 mod setup_safety {
     use super::*;
     #[test]
+    fn already_enabled_preserves_error() {
+        let err = enable_services(&mut json!({"dry":false}), &["one".into(), "two".into()], |req| {
+            if req["rest"][0] == "one" {
+                Ok(json!({"apis":[{"service":"one","enabled":true,"already":true}]}))
+            } else {
+                Err(CliError::Auth("signed out".into()))
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.exit_code(), 3);
+    }
+    #[test]
+    fn preview_preserves_pending() {
+        let path = std::env::temp_dir().join(format!("reconcile-{}", std::process::id()));
+        fs::File::create_new(&path).unwrap();
+        let mut result = json!({});
+        finish_pending(&path, true, &mut result).unwrap();
+        assert!(path.exists() && result["pending"] == true);
+        finish_pending(&path, false, &mut result).unwrap();
+        assert!(!path.exists() && result["reconciled"] == true);
+    }
+    #[test]
     fn partial() {
         let error = enable_services(&mut json!({"dry":false}), &["one".into(), "two".into()], |req| {
             if req["rest"][0] == "one" {
@@ -585,9 +678,16 @@ mod setup_safety {
     #[test]
     #[cfg(unix)]
     fn reap() {
-        let c = Command::new("sleep").arg("30").spawn().unwrap();
+        let c = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         assert_eq!(
-            bounded(c, Duration::from_millis(5)).unwrap_err().kind(),
+            bounded(c, Duration::from_millis(5), json!("x".repeat(1_000_000)))
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::TimedOut
         );
     }

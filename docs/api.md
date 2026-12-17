@@ -148,3 +148,6 @@ The command selects the following fields. Items is empty except for APIs and sco
 | consentCreate | app_name, support_email, internal | existing when checking a configured screen or after submission |
 | scopesAdd | empty | items lists missing scopes from before the write |
 | clientCreate | name, type, origin and redirect lists | client_id after verification |
+
+When checking an uncertain creation, a matching preview returns the project or client ID
+with `pending: true` and `reconciled: false`. Confirmed reconciliation reverses those flags.

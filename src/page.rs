@@ -73,6 +73,10 @@ impl<T: Transport> Tab<T> {
         Ok(self.cdp.call(Some(&self.session), method, params, timeout)?)
     }
 
+    pub fn target_id(&self) -> &str {
+        &self.target
+    }
+
     pub fn session(&self) -> &str {
         &self.session
     }
@@ -236,6 +240,25 @@ mod tests {
             };
             vec![json!({"id": id, "result": result})]
         })
+    }
+
+    #[test]
+    fn interrupted_setup_closes_only_its_own_target() {
+        let closed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let observed = closed.clone();
+        let browser = FakeBrowser::new(move |m| {
+            if m["method"] == "Target.closeTarget" {
+                observed.borrow_mut().push(m["params"]["targetId"].clone());
+            }
+            vec![json!({"id":m["id"],"result":{"targetId":"setup","sessionId":"new"}})]
+        });
+        let interrupted = || -> Result<(), CliError> {
+            let tab = Tab::open_on(Cdp::new(browser), true)?;
+            assert_eq!(tab.target_id(), "setup");
+            Err(CliError::Upstream("helper stopped".into()))
+        };
+        assert!(interrupted().is_err());
+        assert_eq!(*closed.borrow(), vec![json!("setup")]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ import {namedProjects,submit} from '../src/setup.mjs';
 
 // A closed set of controls. Reading the dialog, taking a screenshot or
 // requesting a download would call a method this fake does not implement.
-function fixture() {
+function fixture(rows = [['Name','ID'],['Other','demo-other']]) {
   const events = [];
   let url;
   const control = label => ({
@@ -15,13 +15,14 @@ function fixture() {
     getByRole: (role, options) => control(String(options?.name ?? role)),
     getAttribute: async () => 'false', waitFor: async () => {},
     click: async () => events.push(label), fill: async () => {}, press: async () => {},
-    check: async () => events.push(label), count: async () => label.includes('next page') ? 0 : 1,
-    innerText: async () => 'Project ID: demo-project', evaluateAll: async () => [['Name','ID']], isVisible: async () => true,
+    check: async () => events.push(label), count: async () => label.includes('next page') || label.includes('aria-busy') ? 0 : 1,
+    locator:control, or:()=>control(label),
+    innerText: async () => 'Project ID: demo-project', evaluateAll: async () => rows, isVisible: async () => true,
     allInnerTexts: async () => ['owner@example.com'], filter: () => control(label),
     isChecked: async () => false,
   });
   return {events, page: {...control('page'), goto: async u => {url=u}, url: () => url,
-    waitForTimeout: async () => {}, locator: control}};
+    waitForTimeout: async () => {}, locator: control, getByText:()=>({isVisible:async()=>false})}};
 }
 const request = {account:'owner@example.com', project:'demo-project', dry:true,
   opts:{name:'Demo', app_name:'Demo', support_email:'owner@example.com', type:'desktop', origin:[], redirect:[]},
@@ -48,9 +49,7 @@ test('a redirect to another project refuses the write before touching controls',
   assert.deepEqual(events,[]);
 });
 test('duplicate project names stop before the form', async () => {
-  const {page,events} = fixture();
-  page.locator = () => ({first: () => ({waitFor: async () => {}}),
-    evaluateAll: async () => [['Name','ID'],['Demo','demo-project']]});
+  const {page,events} = fixture([['Name','ID'],['Demo','demo-project']]);
   await assert.rejects(submit(page,{...request,command:'projectCreate',project:null,dry:false}),{code:2});
   assert.deepEqual(events,[]);
 });
@@ -86,4 +85,25 @@ test('the metrics URL alone does not verify a service', async () => {
   page.getByRole = () => ({first:()=>({isVisible:async()=>false})});
   page.locator = () => ({first:()=>({waitFor:async()=>{throw Error()}})});
   await assert.rejects(submit(page,{...request,command:'apiEnable'}),{code:4});
+});
+
+test('no account after redirect stops setup', async () => {
+  const {page,events}=fixture();
+  page.url=()=> 'https://console.cloud.google.com/auth/clients/create?project=demo-project';
+  await assert.rejects(submit(page,{...request,command:'clientCreate'}),{code:4});
+  assert.deepEqual(events,[]);
+});
+test('a header or a failed list never permits creation',async()=>{
+  for (const rows of [[['Name','ID']], [['Name','ID'],['Error']]]) {
+    const {page,events}=fixture(rows);
+    await assert.rejects(submit(page,{...request,project:null,command:'projectCreate'}),{code:4});
+    assert.deepEqual(events,[]);
+  }
+});
+test('only the pending project ID can reconcile, without clicking',async()=>{
+  const {page,events}=fixture([['Name','ID'],['Demo','demo-project']]);
+  const pending={...request,project:null,command:'projectCreate',dry:false};
+  await assert.rejects(submit(page,{...pending,proposed:'other-project'}),{code:5});
+  assert.equal((await submit(page,{...pending,proposed:'demo-project'})).reconciled,true);
+  assert.deepEqual(events,[]);
 });

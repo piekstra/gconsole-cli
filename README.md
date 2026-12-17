@@ -126,12 +126,14 @@ gconsole --profile demo clients create --project demo-project --type web --name 
 
 Consent defaults to External. Use `--internal` for an organization. The owner has 15 minutes
 to review the policy and press Create in Chrome. Use `branding set` for links and domains.
-For `--type desktop`, omit origins and redirects. **The dialog closes without saving the secret.**
+Client names are limited to 100 UTF-8 bytes. For `--type desktop`, omit origins and redirects. **The dialog closes without saving the secret.**
 Use the console manually if you need the one-time secret. On exit 5 check the console before
-retrying, especially after creating a project or client. A pending client marker in the
-profile prevents a second submission while the list catches up. Run the same preview
-to reconcile a matching client. Only remove the named marker manually after checking
-in Chrome that no client was created.
+retrying, especially after creating a project or client. A pending client or project marker in the
+profile prevents a second submission while the list catches up. Repeat the preview to check the client or
+project ID. A preview leaves the marker in place. Repeat with `--reconcile --force`
+instead of `--dry-run` to confirm a match and clear the marker without submitting
+another creation. Only remove a marker manually after checking in Chrome that the
+original creation failed.
 
 ## Exit codes
 

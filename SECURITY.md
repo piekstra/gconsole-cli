@@ -16,6 +16,8 @@ run Node and playwright-core from a dedicated `~/.local/state/gconsole-runtime` 
 They control the signed-in browser. Install trusted copies only. The command clears the
 child environment and checks ownership, permissions and symlinks before loading code.
 A pending client marker encodes the project and client name in its filename and holds no content.
+Project markers store only the proposed ID. Rust owns the setup tab and closes it
+when the helper exits, including after a timeout.
 
 gconsole stores no token and reads nothing from the keychain itself.
 

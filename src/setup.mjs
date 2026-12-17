@@ -15,7 +15,7 @@ export function namedProjects([headers, ...rows], name) {
   return rows.filter(row => row[n] === name).map(row => row[id]);
 }
 
-export async function submit(page, {command, project: P, account, dry, opts, rest, marker}) {
+export async function submit(page, {command, project: P, account, dry, opts, rest, marker, proposed}) {
   let submitted = false;
   function fail(code, message) {
     throw {code, message};
@@ -28,7 +28,7 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     await page.waitForTimeout(6000);
     const here = new URL(page.url());
     if (here.origin !== CONSOLE) fail(3, 'sign in again');
-    if (here.searchParams.has('authuser') && here.searchParams.get('authuser') !== account)
+    if (here.searchParams.get('authuser') !== account)
       fail(4, 'wrong account');
     if (P && here.searchParams.get('project') !== P) fail(4, 'wrong project');
     if (here.pathname !== path && path !== '/auth/overview/create'
@@ -64,14 +64,25 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     await go(page, '/cloud-resource-manager');
     // No list, no check: never take a page that did not load for "no such name".
     await need(page.locator('table:visible'), 'project list');
+    const table = page.locator('table:visible');
+    if (await table.count() !== 1) fail(4, 'ambiguous project list');
+    await need(table.locator('tr td:visible').or(page.getByText(/^No projects (found|to display)$/i)), 'loaded project list');
+    if (await page.locator('[aria-busy=true]:visible, [role=progressbar]:visible, [role=alert]:visible').count())
+      fail(4, 'project list incomplete');
     const next = page.getByRole('button', { name: /next page/i });
     if ((await next.count()) && (await next.first().isEnabled())) fail(4, 'the project list has more than one page, so the name cannot be checked; look for it in the console');
     const rows = await page.locator('table:visible tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td,th')].map((c) => c.innerText.trim())));
+    if (rows.length < 2 && !await page.getByText(/^No projects (found|to display)$/i).isVisible())
+      fail(4, 'project list is empty or not loaded');
     return namedProjects(rows, name);
   }
 
   async function projectCreate(page) {
     const taken = await projectsNamed(page, opts.name);
+    if (proposed) {
+      if (!taken.includes(proposed)) fail(5, 'pending project is not visible');
+      return {project:proposed, reconciled:true};
+    }
     if (taken.length) fail(2, `a project named ${opts.name} already exists: ${taken.join(', ')}. Use it with --project, or pick another name`);
     await go(page, '/projectcreate');
     const name = await need(page.getByRole('textbox', { name: 'Project name' }), 'Project name field');
@@ -81,8 +92,10 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     const id = /Project ID: ([a-z][a-z0-9-]{4,28}[a-z0-9])/.exec(form)?.[1];
     if (!id) fail(4, 'the form shows no proposed project id');
     if (dry) return ({ command, dry_run: true, project: id, name: opts.name });
+    const create = await need(page.getByRole('button', { name: 'Create', exact: true }), 'Create button');
+    writeFileSync(marker, id, {flag:'wx', mode:0o600, flush:true});
     submitted = true;
-    await (await need(page.getByRole('button', { name: 'Create', exact: true }), 'Create button')).click();
+    await create.click();
     for (let i = 0; i < 12; i++) {
       await sleep(5000);
 
@@ -255,11 +268,20 @@ export async function main() {
     const {chromium} = require(join(base, 'node_modules', 'playwright-core'));
     if (!chromium) throw {code: 8};
     const browser = await chromium.connectOverCDP('http://localhost:' + request.port, {timeout: 20000});
-    page = await browser.contexts()[0].newPage();
+    // Rust owns this target and closes it even if Node dies.
+    const context = browser.contexts()[0];
+    for (const candidate of context.pages()) {
+      if (candidate.url() !== 'about:blank') continue;
+      const session = await context.newCDPSession(candidate);
+      const {targetInfo} = await session.send('Target.getTargetInfo');
+      await session.detach();
+      if (targetInfo.targetId === request.target) { page = candidate; break; }
+    }
+    if (!page) throw {code:4};
     const result = await submit(page, request);
     // Keep the pipe bounded. Rust already holds every user-supplied option.
     const output = request.command === 'projectCreate'
-      ? {project:result.project, created:result.created}
+      ? {project:result.project, created:result.created, reconciled:result.reconciled}
       : request.command === 'apiEnable' ? {apis:result.apis} : {existing:result.existing};
     await new Promise(resolve => process.stdout.write(JSON.stringify(output), resolve));
   } catch (e) {
