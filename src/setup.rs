@@ -15,10 +15,11 @@ pub enum ProjectCmd {
     /// Let Google propose the project ID.
     /// Output: console-setup/v1.
     Create {
+        /// Project display name, up to 100 UTF-8 bytes.
         #[arg(long)]
         name: String,
         /// Verify an earlier submission and clear its marker without creating anything.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "dry_run")]
         reconcile: bool,
         #[command(flatten)]
         write: WriteArgs,
@@ -70,7 +71,7 @@ pub struct NewClient {
     #[arg(long)]
     name: String,
     /// Verify an earlier submission and clear its marker without creating anything.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "dry_run")]
     reconcile: bool,
     #[arg(long)]
     origin: Vec<String>,
@@ -360,6 +361,7 @@ fn form(request: &Value) -> Result<Value, CliError> {
     let tab = gconsole::page::Tab::open(request["port"].as_u64().ok_or_else(mismatch)? as u16)?;
     let mut request = request.clone();
     request["target"] = json!(tab.target_id());
+    let _cleanup = gconsole::chrome::SetupTab::register(tab)?;
     let child = Command::new(base.join("bin/node"))
         .env_clear()
         .env("PLAYWRIGHT_DIR", &base)

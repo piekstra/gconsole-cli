@@ -255,6 +255,11 @@ mod tests {
         let interrupted = || -> Result<(), CliError> {
             let tab = Tab::open_on(Cdp::new(browser), true)?;
             assert_eq!(tab.target_id(), "setup");
+            let slot = std::sync::Mutex::new(Some(tab));
+            // The same callback runs before exit(130), without unwinding.
+            crate::chrome::close_setup(&slot);
+            assert!(slot.lock().unwrap().is_none());
+            crate::chrome::close_setup(&slot);
             Err(CliError::Upstream("helper stopped".into()))
         };
         assert!(interrupted().is_err());

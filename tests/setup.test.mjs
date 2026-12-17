@@ -107,3 +107,26 @@ test('only the pending project ID can reconcile, without clicking',async()=>{
   assert.equal((await submit(page,{...pending,proposed:'demo-project'})).reconciled,true);
   assert.deepEqual(events,[]);
 });
+
+test('single-cell empty result allows the first project preview',async()=>{
+  const {page}=fixture([['Name','ID'],['No projects found']]);
+  const result=await submit(page,{...request,project:null,command:'projectCreate'});
+  assert.equal(result.project,'demo-project');
+});
+test('a reserved project can be found on a new second page',async()=>{
+  const rows=[['Name','ID'],['Other','demo-other']];
+  const {page}=fixture(rows);
+  const role=page.getByRole;
+  let more=true;
+  page.getByRole=(type,opts)=>String(opts?.name).includes('next page') ? {
+    count:async()=>1, first:()=>({isEnabled:async()=>more,click:async()=>{
+      more=false;
+      rows[1]=['Demo','demo-project'];
+    }})
+  } : role(type,opts);
+  const options={...request,project:null,command:'projectCreate'};
+  await assert.rejects(submit(page,options),{code:4});
+  const found=await submit(page,{...options,proposed:'demo-project'});
+  assert.equal(found.reconciled,true);
+  assert.equal(more,false);
+});

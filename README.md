@@ -108,7 +108,8 @@ executable at `~/.local/state/gconsole-runtime/bin/node` and install the form dr
 `npm install --prefix ~/.local/state/gconsole-runtime --ignore-scripts --no-bin-links playwright-core`. Tested with version 1.66.0.
 Use a private directory. Symlinks and paths writable by other users are refused.
 
-Project creation needs a single page of Resource Manager results to check names.
+Project names can contain up to 100 UTF-8 bytes. The initial duplicate check needs one
+page of Resource Manager results. Verification of a reserved ID searches up to 20 pages.
 If the list spans multiple pages, check for duplicates and create the project manually.
 Choose a support address offered in Chrome's User support email list, such as the
 signed-in account or an eligible group it manages. This also sets the developer contact.

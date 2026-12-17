@@ -60,25 +60,35 @@ export async function submit(page, {command, project: P, account, dry, opts, res
   // --- project create --------------------------------------------------------------
   // The ids of the projects named `name` in the console's project list. Project
   // names are not unique, so a second Create would make a second project.
-  async function projectsNamed(page, name) {
+  async function projectsNamed(page, name, expected) {
     await go(page, '/cloud-resource-manager');
-    // No list, no check: never take a page that did not load for "no such name".
-    await need(page.locator('table:visible'), 'project list');
     const table = page.locator('table:visible');
-    if (await table.count() !== 1) fail(4, 'ambiguous project list');
-    await need(table.locator('tr td:visible').or(page.getByText(/^No projects (found|to display)$/i)), 'loaded project list');
-    if (await page.locator('[aria-busy=true]:visible, [role=progressbar]:visible, [role=alert]:visible').count())
-      fail(4, 'project list incomplete');
-    const next = page.getByRole('button', { name: /next page/i });
-    if ((await next.count()) && (await next.first().isEnabled())) fail(4, 'the project list has more than one page, so the name cannot be checked; look for it in the console');
-    const rows = await page.locator('table:visible tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td,th')].map((c) => c.innerText.trim())));
-    if (rows.length < 2 && !await page.getByText(/^No projects (found|to display)$/i).isVisible())
-      fail(4, 'project list is empty or not loaded');
-    return namedProjects(rows, name);
+    const empty = /^No projects (found|to display)$/i;
+    const ids = [];
+    for (let index = 0; index < 20; index++) {
+      await need(table, 'project list');
+      if (await table.count() !== 1) fail(4, 'ambiguous project list');
+      await need(table.locator('tr td:visible').or(page.getByText(empty)), 'loaded project list');
+      if (await page.locator('[aria-busy=true]:visible, [role=progressbar]:visible, [role=alert]:visible').count())
+        fail(4, 'project list incomplete');
+      const next = page.getByRole('button', { name: /next page/i });
+      const more = await next.count() && await next.first().isEnabled();
+      if (more && !expected) fail(4, 'cannot check for duplicates across pages');
+      const rows = await page.locator('table:visible tr').evaluateAll(trs =>
+        trs.map(tr => [...tr.querySelectorAll('td,th')].map(c => c.innerText.trim())));
+      const emptyRow = rows.length === 2 && rows[1].length === 1 && empty.test(rows[1][0]);
+      if (!more && (emptyRow || (rows.length <= 1 && await page.getByText(empty).isVisible()))) return ids;
+      if (rows.length < 2) fail(4, 'project list did not load');
+      ids.push(...namedProjects(rows, name));
+      if (!more || ids.includes(expected)) return ids;
+      await next.first().click();
+      await page.waitForTimeout(1200);
+    }
+    fail(5, 'project not found within twenty pages');
   }
 
   async function projectCreate(page) {
-    const taken = await projectsNamed(page, opts.name);
+    const taken = await projectsNamed(page, opts.name, proposed);
     if (proposed) {
       if (!taken.includes(proposed)) fail(5, 'pending project is not visible');
       return {project:proposed, reconciled:true};
@@ -99,7 +109,7 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     for (let i = 0; i < 12; i++) {
       await sleep(5000);
 
-      if ((await projectsNamed(page, opts.name)).includes(id)) return ({ command, project: id, name: opts.name, created: true });
+      if ((await projectsNamed(page, opts.name, id)).includes(id)) return ({ command, project: id, name: opts.name, created: true });
     }
     fail(5, `project ${id} is not in the project list after a minute. Do not run this again: it may still be on its way. Run it with --dry-run in a few minutes, which refuses the name once the project shows`);
   }

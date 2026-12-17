@@ -790,3 +790,20 @@ fn setup_gates_before_chrome() {
         }
     }
 }
+
+#[test]
+fn reconciliation_and_preview_are_exclusive() {
+    let dir = sandbox();
+    for args in [
+        "project create --name Demo",
+        "clients create --name Demo --type web --project demo-project",
+    ] {
+        gconsole(&dir)
+            .args(P)
+            .args(args.split_whitespace())
+            .args(["--dry-run", "--reconcile"])
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("cannot be used with"));
+    }
+}
