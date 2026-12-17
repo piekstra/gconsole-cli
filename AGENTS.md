@@ -7,6 +7,8 @@ settings that have no public API. Unofficial; not affiliated with Google.
 
 | File | What it owns |
 |---|---|
+| `src/setup.rs` | Setup commands, validation, confirmation and read-back |
+| `src/setup.mjs` | Embedded form driver using Node 22 and an absolute trusted `PLAYWRIGHT_DIR` |
 | `src/main.rs` | the clap tree and dispatch |
 | `src/commands/*.rs` | one module per noun |
 | `src/api.rs` | the console's internal requests and the records read out of their answers |

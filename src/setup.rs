@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 #[derive(Debug, Subcommand)]
 pub enum ProjectCmd {
     /// Let Google propose the project ID.
+    /// Output: console-setup/v1.
     Create {
         #[arg(long)]
         name: String,
@@ -20,11 +21,13 @@ pub enum ProjectCmd {
 #[derive(Debug, Subcommand)]
 pub enum ApiCmd {
     /// Enable services by name (for example drive.googleapis.com).
+    /// Output: console-setup/v1.
     Enable(Items),
 }
 #[derive(Debug, Subcommand)]
 pub enum ConsentCmd {
     /// Fill the setup form. The owner accepts the policy and submits.
+    /// Output: console-setup/v1.
     Create(NewConsent),
 }
 #[derive(Debug, Args)]
@@ -43,7 +46,7 @@ pub struct NewConsent {
     #[arg(long)]
     app_name: String,
     /// Support and contact address.
-    #[arg(long)]
+    #[arg(long = "support-email", alias = "email")]
     email: String,
     /// Restrict to the organization (default External).
     #[arg(long)]
@@ -107,8 +110,8 @@ fn verify_client(rows: &[api::Client], a: &NewClient) -> Result<String, CliError
     Ok(c.client_id.clone())
 }
 
-pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> Result<(), CliError> {
-    let (command, opts, mut rest) = match step {
+fn plan_step(step: &Step<'_>) -> Result<(&'static str, Value, Vec<String>), CliError> {
+    let (command, opts, mut rest) = match *step {
         Step::Project(n) => {
             name(n)?;
             ("projectCreate", json!({"name":n}), vec![])
@@ -167,11 +170,44 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
     };
     rest.sort();
     rest.dedup();
+    Ok((command, opts, rest))
+}
+
+fn consent_matches(info: &Value, app: &str, email: &str, internal: bool) -> bool {
+    let brand = api::branding_of(info);
+    api::audience_of(info, None).user_type == if internal { "internal" } else { "external" }
+        && brand.app_name.as_deref() == Some(app)
+        && brand.support_email.is_some_and(|e| e.eq_ignore_ascii_case(email))
+}
+fn includes_scopes(after: &[api::Scope], items: &[String]) -> bool {
+    items.iter().all(|s| after.iter().any(|c| &c.scope == s))
+}
+
+pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> Result<(), CliError> {
+    let (command, opts, mut rest) = plan_step(&step)?;
     let dry = write.dry_run;
     let p = project.unwrap_or_default();
     if !dry {
-        confirm::require_confirmable(write.force, ctx.common.interactive(), command)?;
-        confirm::confirm(write.force, &format!("Apply {command} {p} {opts} {rest:?}?"))?;
+        let prompt = match step {
+            Step::Project(n) => format!("Create project {n}?"),
+            Step::Api(_) => format!("Enable {} on {p}?", rest.join(", ")),
+            Step::Consent(a) => format!(
+                "Set up {} on {p} with {} for {} users?",
+                a.app_name,
+                a.email,
+                if a.internal { "internal" } else { "external" }
+            ),
+            Step::Scopes(_) => format!("Add {} to {p}?", rest.join(", ")),
+            Step::Client(a) => format!(
+                "Create {} client {} on {p} with origins [{}] and redirects [{}] without saving the secret?",
+                a.kind,
+                a.name,
+                a.origin.join(", "),
+                a.redirect.join(", ")
+            ),
+        };
+        confirm::require_confirmable(write.force, ctx.common.interactive(), &prompt)?;
+        confirm::confirm(write.force, &prompt)?;
     }
     // Keep the duplicate check and submit together for concurrent invocations.
     #[cfg(unix)]
@@ -235,18 +271,13 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
             }
             Step::Scopes(items) if !dry => {
                 let after = api::scopes(&mut console, p).map_err(|_| mismatch())?;
-                if !items.iter().all(|s| after.iter().any(|c| &c.scope == s)) {
+                if !includes_scopes(&after, items) {
                     return Err(mismatch());
                 }
             }
             Step::Consent(a) if !dry || form["existing"] == true => {
                 let info = api::brand_info(&mut console, p).map_err(|_| mismatch())?;
-                let b = api::branding_of(&info);
-                let want = if a.internal { "internal" } else { "external" };
-                if api::audience_of(&info, None).user_type != want
-                    || b.app_name.as_ref() != Some(&a.app_name)
-                    || !b.support_email.is_some_and(|e| e.eq_ignore_ascii_case(&a.email))
-                {
+                if !consent_matches(&info, &a.app_name, &a.email, a.internal) {
                     return Err(mismatch());
                 }
                 result["existing"] = json!(form["existing"] == true);
@@ -259,7 +290,6 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
 }
 
 fn form(request: &Value) -> Result<Value, CliError> {
-    let unavailable = || CliError::Auth("setup needs Node 22, PLAYWRIGHT_DIR and a signed-in profile".into());
     if request["command"] == "consentCreate" && request["dry"] == false {
         eprintln!("If setup opens the policy step, review the terms and press Create in Chrome within 15 minutes.");
     }
@@ -278,16 +308,35 @@ fn form(request: &Value) -> Result<Value, CliError> {
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| unavailable())?;
-    serde_json::to_writer(child.stdin.take().unwrap(), request).map_err(|_| unavailable())?;
+    if serde_json::to_writer(child.stdin.take().expect("stdin is piped"), request).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(unavailable());
+    }
     let out = child.wait_with_output().map_err(|_| mismatch())?;
-    match out.status.code() {
-        Some(0) => serde_json::from_slice(&out.stdout).map_err(|_| mismatch()),
-        Some(2) => Err(CliError::Usage(
-            "project name already used or support address unavailable".into(),
+    decode(out.status.code(), &out.stdout, request["command"] == "projectCreate")
+}
+
+fn unavailable() -> CliError {
+    CliError::Usage("setup needs Node 22 and an absolute PLAYWRIGHT_DIR containing Playwright".into())
+}
+
+fn decode(code: Option<i32>, bytes: &[u8], project: bool) -> Result<Value, CliError> {
+    match code {
+        Some(0) => serde_json::from_slice(bytes).map_err(|_| mismatch()),
+        Some(2) if project => Err(CliError::Usage(
+            "a project with that name already exists. Check the resource manager for its ID".into(),
         )),
-        Some(3) => Err(unavailable()),
-        Some(4) => Err(CliError::NotFound(
+        Some(2) => Err(CliError::Usage(
+            "the support address is unavailable for this account".into(),
+        )),
+        Some(3) => Err(CliError::Auth("sign in to the console again".into())),
+        Some(4) => Err(CliError::Upstream(
             "expected console form or control unavailable".into(),
+        )),
+        Some(8) => Err(unavailable()),
+        _ if project => Err(CliError::Upstream(
+            "the project may still appear. Do not submit again. Check the project list or use --dry-run later".into(),
         )),
         _ => Err(mismatch()),
     }
@@ -314,7 +363,57 @@ mod tests {
         assert!(verify_client(&[], &a).is_err());
         assert!(verify_client(&[row.clone(), row.clone()], &a).is_err());
         assert_eq!(verify_client(std::slice::from_ref(&row), &a).unwrap(), row.client_id);
+        a.kind = "desktop".into();
+        assert!(plan_step(&Step::Client(&a)).is_err());
+        a.kind = "web".into();
         a.redirect.clear();
         assert!(verify_client(&[row], &a).is_err());
+    }
+}
+
+#[cfg(test)]
+mod guards {
+    use super::*;
+    #[test]
+    fn inputs() {
+        for n in ["", " ", " name", "a\nb"] {
+            assert!(name(n).is_err())
+        }
+        assert!(name("Example app").is_ok());
+        for (value, ok) in [
+            ("drive.googleapis.com", true),
+            ("bad..googleapis.com", false),
+            ("bad.example", false),
+        ] {
+            assert_eq!(plan_step(&Step::Api(&[value.into()])).is_ok(), ok);
+        }
+        for (value, ok) in [("openid", true), ("a b", false), ("a,b", false), ("", false)] {
+            assert_eq!(plan_step(&Step::Scopes(&[value.into()])).is_ok(), ok);
+        }
+    }
+    #[test]
+    fn reads() {
+        let info = json!({"brand":{"displayName":"Demo","supportEmail":"Owner@example.org"},"brandPolicy":{"visibility":"EXTERNAL"}});
+        assert!(consent_matches(&info, "Demo", "owner@example.org", false));
+        assert!(!consent_matches(&info, "Demo", "owner@example.org", true));
+        assert!(!consent_matches(&info, "Demo", "other@example.org", false));
+        assert!(!consent_matches(&info, "Other", "owner@example.org", false));
+        let rows = [api::Scope {
+            scope: "openid".into(),
+            description: None,
+            sensitivity: None,
+        }];
+        assert!(includes_scopes(&rows, &["openid".into()]));
+        assert!(!includes_scopes(&rows, &["id".into()]));
+    }
+    #[test]
+    fn helper_errors() {
+        for (code, exit) in [(2, 2), (3, 3), (4, 5), (5, 5), (8, 2)] {
+            assert_eq!(decode(Some(code), b"", false).unwrap_err().exit_code(), exit);
+        }
+        assert!(decode(Some(5), b"", true)
+            .unwrap_err()
+            .to_string()
+            .contains("Do not submit"));
     }
 }

@@ -11,8 +11,10 @@
   profile the Google account address, Cloud project, folder and port. No secret.
 
 Which account and which project a command acts on come from its own flags and the named
-profile's settings: no environment variable picks a profile, an account or a project, so a
-variable nobody sees cannot point a write at another account's project.
+profile's settings: no environment variable picks a profile, an account or a project. The setup commands
+execute Node from PATH and load Playwright from PLAYWRIGHT_DIR. Both run with control of
+the signed-in Chrome session. Use only trusted executables and dependencies in directories
+other users cannot modify. Check inherited paths before starting setup.
 
 gconsole stores no token and reads nothing from the keychain itself.
 
@@ -27,7 +29,9 @@ for one command and stops it when the command ends, Ctrl-C included. `browser st
 
 Requests to the console's internal API are made from inside the signed-in page. The page removes
 every field whose name mentions a secret, and any value shaped like a client secret, before the
-answer leaves it. Creating an OAuth client, whose answer carries its new secret, is not supported.
+answer leaves it. Client creation uses the console form. Google displays the new secret in Chrome.
+The helper closes that dialog without reading its contents or requesting a download.
+Do not record the window during setup.
 
 ## Reporting
 

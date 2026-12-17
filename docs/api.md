@@ -135,3 +135,16 @@ retries once.
   `unreviewedConfig.domains`.
 - **Client changes take time.** The console says a client change can take 5 minutes to a few hours
   to apply.
+
+### console-setup/v1
+
+All five commands return `command`, `project` (ID), `dry_run`, `options` and `items`.
+The command selects the following fields. Items is empty except for APIs and scopes.
+
+| command | options | other fields |
+|---|---|---|
+| projectCreate | name | project is the proposed ID during preview |
+| apiEnable | empty | items lists services. apis reports service and enabled, with already or would_enable when applicable |
+| consentCreate | app-name, email, internal | existing when checking a configured screen or after submission |
+| scopesAdd | empty | items lists missing scopes from before the write |
+| clientCreate | name, type, origin and redirect lists | client_id after verification |

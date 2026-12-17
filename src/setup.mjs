@@ -239,19 +239,19 @@ export async function main() {
   let page;
   try {
     const base = process.env.PLAYWRIGHT_DIR;
-    if (!base || !isAbsolute(base)) throw {code: 3};
+    if (Number(process.versions.node.split(".")[0]) < 22 || !base || !isAbsolute(base)) throw {code: 8};
     const require = createRequire(join(base, 'package.json'));
     let chromium;
     for (const name of ['playwright', 'playwright-core']) {
       try { chromium = require(join(base, 'node_modules', name)).chromium; break; } catch {}
     }
-    if (!chromium) throw {code: 3};
+    if (!chromium) throw {code: 8};
     const browser = await chromium.connectOverCDP('http://localhost:' + request.port, {timeout: 20000});
     page = await browser.contexts()[0].newPage();
     const result = await submit(page, request);
     await new Promise(resolve => process.stdout.write(JSON.stringify(result), resolve));
   } catch (e) {
-    process.exitCode = [2,3,5].includes(e.code) ? e.code : 4;
+    process.exitCode = [2,3,5,8].includes(e.code) ? e.code : 4;
   } finally {
     if (page) await page.close().catch(() => {});
   }

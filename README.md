@@ -6,11 +6,12 @@ A command line for the Google Cloud console settings that have no public API:
 
 | Setting (Google Auth Platform) | Commands |
 |---|---|
+| Cloud setup | `project create`, `api enable`, `consent create` |
 | Test users (Audience) | `test-users list`, `test-users add`, `test-users remove` |
 | User type, publishing status, test-user cap (Audience) | `audience show`, `audience publish`, `audience unpublish` |
 | Scopes (Data access) | `scopes list`, `scopes add` |
 | App name, support email, links, authorized domains (Branding) | `branding show`, `branding set` |
-| OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
+| OAuth clients' JavaScript origins and redirect URIs (Clients) | `clients create`, `clients list`, `clients show`, `clients origins add\|remove`, `clients redirects add\|remove` |
 
 Use `gcloud` for IAM and billing.
 
@@ -110,7 +111,7 @@ apply it. Use the project ID returned after creation for the remaining steps.
 ```sh
 gconsole --profile demo project create --name "Example app" --dry-run
 gconsole --profile demo api enable --project demo-project drive.googleapis.com --dry-run
-gconsole --profile demo consent create --project demo-project --app-name Demo --email owner@example.com --dry-run
+gconsole --profile demo consent create --project demo-project --app-name Demo --support-email owner@example.com --dry-run
 gconsole --profile demo scopes add --project demo-project https://www.googleapis.com/auth/drive.file --dry-run
 gconsole --profile demo clients create --project demo-project --type web --name Demo --origin https://app.example.org --redirect https://app.example.org/auth --dry-run
 ```
@@ -126,10 +127,10 @@ retrying, especially after creating a project or client.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 2 | usage: no `--profile`, a bad address, origin, URI, link or domain, an unknown flag |
+| 2 | usage: no `--profile`, a bad address, origin, URI, link or domain, an unknown flag or missing setup runtime |
 | 3 | not signed in: run `gconsole --profile <NAME> auth login` |
 | 4 | not found: the project, or no client matches |
-| 5 | the console refused, or a write did not read back |
+| 5 | the form changed, the console refused, or a write did not read back |
 | 6 | confirmation required: `--force`, or `--owner-approved` for publishing |
 
 ## License

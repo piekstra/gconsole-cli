@@ -218,7 +218,7 @@ struct EmailsArgs {
 
 #[derive(Subcommand, Debug)]
 enum ScopesCmd {
-    /// Add scope URLs and verify the list.
+    /// Add scope URLs and verify the list (console-setup/v1).
     Add(Items),
     /// The scopes the app declares (scope-list/v1).
     #[command(visible_alias = "ls")]
@@ -267,7 +267,7 @@ struct BrandingSetArgs {
 
 #[derive(Subcommand, Debug)]
 enum ClientsCmd {
-    /// Create a Web or Desktop client without retrieving its secret.
+    /// Create a Web or Desktop client without retrieving its secret (console-setup/v1).
     Create(NewClient),
     /// The project's OAuth clients (oauth-client-list/v1).
     #[command(visible_alias = "ls")]
