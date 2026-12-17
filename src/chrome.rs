@@ -152,6 +152,22 @@ static STARTED: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 // The interrupt handler exits without unwinding. Hold the setup tab here
 // so both paths close the same target, even in a browser we did not start.
+// The helper owns a browser connection. A signal sent only to the parent
+// must wait for the command loop to kill and reap it before exit.
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HELPER: Mutex<()> = Mutex::new(());
+
+pub fn helper_guard() -> Result<std::sync::MutexGuard<'static, ()>, CliError> {
+    let guard = HELPER.lock().map_err(|_| CliError::Other("setup unavailable".into()))?;
+    if interrupted() {
+        return Err(CliError::Other("interrupted".into()));
+    }
+    Ok(guard)
+}
+pub fn interrupted() -> bool {
+    CANCEL.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 static SETUP_TAB: Mutex<Option<crate::page::Tab>> = Mutex::new(None);
 
 pub struct SetupTab(());
@@ -185,6 +201,8 @@ impl Drop for SetupTab {
 /// Stop Chrome on Ctrl-C if this process started it, then exit 130.
 pub fn install_interrupt_handler() {
     let _ = ctrlc::set_handler(|| {
+        CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _guard = HELPER.lock().unwrap_or_else(|e| e.into_inner());
         close_setup(&SETUP_TAB);
         if let Ok(guard) = STARTED.lock() {
             if let Some(dir) = guard.as_ref() {

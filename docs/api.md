@@ -39,8 +39,9 @@ dismisses the dialog and Rust checks the client list for a unique name, type, or
 
 ## Setup forms
 
-The embedded Node module follows the English controls observed by oauth-app.mjs. It opens
-a fresh tab in the selected profile with authuser and the project, where applicable.
+Rust registers a new tab for cleanup in the selected profile. The embedded Node helper
+attaches to that target and navigates with `authuser` and the project when applicable.
+It follows the English controls observed by oauth-app.mjs.
 Project creation checks the resource manager for the exact name and proposed ID. API enablement
 requires the service metrics route and a visible Disable API button. If this run enabled a service
 before a later failure, exit 5 lists verified services and the failed service with reason

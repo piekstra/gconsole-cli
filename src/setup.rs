@@ -259,7 +259,7 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
     }
     if let Step::Client(a) = step {
         let pending = client_marker(&ctx.profile()?.dir, p, &a.name)?;
-        let clients = api::clients(&mut console, p)?;
+        let clients = api::setup_clients(&mut console, p)?;
         if pending.try_exists().map_err(|_| uncertain_client(&pending))? {
             if !dry && !a.reconcile {
                 return Err(uncertain_client(&pending));
@@ -319,13 +319,13 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
             Step::Api(_) => result["apis"] = form["apis"].clone(),
             Step::Client(a) if !dry => {
                 let pending = marker.as_deref().expect("clients reserve a name");
-                let mut rows = api::clients(&mut console, p).map_err(|_| uncertain_client(pending))?;
+                let mut rows = api::setup_clients(&mut console, p).map_err(|_| uncertain_client(pending))?;
                 for delay in [2, 4, 8] {
                     if rows.iter().any(|c| c.display_name.as_deref() == Some(&a.name)) {
                         break;
                     }
                     std::thread::sleep(Duration::from_secs(delay));
-                    rows = api::clients(&mut console, p).map_err(|_| uncertain_client(pending))?;
+                    rows = api::setup_clients(&mut console, p).map_err(|_| uncertain_client(pending))?;
                 }
                 result["client_id"] = json!(verify_client(&rows, a).map_err(|_| uncertain_client(pending))?);
                 fs::remove_file(pending).map_err(|_| uncertain_client(pending))?;
@@ -362,6 +362,7 @@ fn form(request: &Value) -> Result<Value, CliError> {
     let mut request = request.clone();
     request["target"] = json!(tab.target_id());
     let _cleanup = gconsole::chrome::SetupTab::register(tab)?;
+    let _helper = gconsole::chrome::helper_guard()?;
     let child = Command::new(base.join("bin/node"))
         .env_clear()
         .env("PLAYWRIGHT_DIR", &base)
@@ -577,7 +578,9 @@ fn bounded(mut child: std::process::Child, limit: Duration, request: Value) -> s
                     stderr: vec![],
                 });
             }
-            Ok(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            Ok(_) if !gconsole::chrome::interrupted() && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -595,6 +598,8 @@ fn trusted(path: &Path, recursive: bool) -> std::io::Result<()> {
     if m.file_type().is_symlink() || (m.uid() != 0 && m.uid() != unsafe { libc::geteuid() }) || m.mode() & 0o022 != 0 {
         return Err(std::io::ErrorKind::PermissionDenied.into());
     }
+    #[cfg(target_os = "macos")]
+    check_acl(path)?;
     if recursive && m.is_dir() {
         for entry in fs::read_dir(path)? {
             trusted(&entry?.path(), true)?
@@ -693,4 +698,113 @@ mod setup_safety {
             std::io::ErrorKind::TimedOut
         );
     }
+}
+
+// macOS mode bits omit ACL grants. Permit deny-only ACLs such as the
+// standard home directory protection. Reject all explicit allow entries.
+#[cfg(target_os = "macos")]
+fn check_acl(path: &Path) -> std::io::Result<()> {
+    use std::{
+        ffi::{c_void, CString},
+        io,
+        os::unix::ffi::OsStrExt,
+    };
+    type Handle = *mut c_void;
+    unsafe extern "C" {
+        fn acl_get_file(path: *const libc::c_char, kind: i32) -> Handle;
+        fn acl_get_entry(acl: Handle, index: i32, entry: *mut Handle) -> i32;
+        fn acl_get_tag_type(entry: Handle, tag: *mut i32) -> i32;
+        fn acl_free(acl: Handle) -> i32;
+    }
+    const EXTENDED: i32 = 0x100;
+    const DENY: i32 = 2;
+    let name = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: the path is NUL-terminated, entries borrow the live ACL,
+    // and all output pointers reference writable locals. Darwin returns
+    // ENOENT for no extended ACL and EINVAL at the end of the entry list.
+    unsafe {
+        let acl = acl_get_file(name.as_ptr(), EXTENDED);
+        if acl.is_null() {
+            let e = io::Error::last_os_error();
+            return if e.raw_os_error() == Some(libc::ENOENT) {
+                Ok(())
+            } else {
+                Err(e)
+            };
+        }
+        let mut index = 0;
+        let mut entry = std::ptr::null_mut();
+        let result = loop {
+            if acl_get_entry(acl, index, &mut entry) != 0 {
+                let e = io::Error::last_os_error();
+                break if e.raw_os_error() == Some(libc::EINVAL) {
+                    Ok(())
+                } else {
+                    Err(e)
+                };
+            }
+            let mut tag = 0;
+            if acl_get_tag_type(entry, &mut tag) != 0 || tag != DENY {
+                break Err(io::ErrorKind::PermissionDenied.into());
+            }
+            index = -1;
+        };
+        acl_free(acl);
+        result
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn reject_acl_even_when_mode_is_private() {
+    let path = std::env::temp_dir().join(format!("setup-acl-{}", std::process::id()));
+    fs::File::create_new(&path).unwrap();
+    check_acl(&path).unwrap();
+    assert!(Command::new("/bin/chmod")
+        .args(["+a", "everyone allow write"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    assert!(check_acl(&path).is_err());
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn parent_interrupt_reaps_child() {
+    const DRIVER: &str = "GCONSOLE_INTERRUPT_TEST_DRIVER";
+    if std::env::var_os(DRIVER).is_some() {
+        gconsole::chrome::install_interrupt_handler();
+        {
+            let _guard = gconsole::chrome::helper_guard().unwrap();
+            let child = Command::new("sleep")
+                .arg("60")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            println!("helper={}", child.id());
+            assert!(bounded(child, Duration::from_secs(10), json!({})).is_err());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        panic!("interrupt handler did not exit")
+    }
+    use std::io::{BufRead, BufReader};
+    let mut parent = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "setup::parent_interrupt_reaps_child", "--nocapture"])
+        .env(DRIVER, "1")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let helper = BufReader::new(parent.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| l.split_once("helper=").map(|(_, id)| id.parse::<i32>().unwrap()))
+        .unwrap();
+    // SAFETY: signal only our own test subprocess. Signal zero checks existence.
+    unsafe { assert_eq!(libc::kill(parent.id() as i32, libc::SIGINT), 0) }
+    assert_eq!(parent.wait().unwrap().code(), Some(130));
+    unsafe { assert_eq!(libc::kill(helper, 0), -1) }
+    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
 }

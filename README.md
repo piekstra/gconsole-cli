@@ -106,11 +106,12 @@ gconsole --profile work branding set --project demo-project-1 --home-page https:
 These commands use the English console on Unix. Put a trusted standalone Node 22+
 executable at `~/.local/state/gconsole-runtime/bin/node` and install the form driver with
 `npm install --prefix ~/.local/state/gconsole-runtime --ignore-scripts --no-bin-links playwright-core`. Tested with version 1.66.0.
-Use a private directory. Symlinks and paths writable by other users are refused.
+Use a private directory. Symlinks, paths writable by other users and macOS ACL allow entries are refused.
 
 Project names can contain up to 100 UTF-8 bytes. The initial duplicate check needs one
 page of Resource Manager results. Verification of a reserved ID searches up to 20 pages.
-If the list spans multiple pages, check for duplicates and create the project manually.
+If the initial list spans multiple pages and no submission is pending, check for duplicates
+before creating a project manually. For a pending submission, use reconciliation below.
 Choose a support address offered in Chrome's User support email list, such as the
 signed-in account or an eligible group it manages. This also sets the developer contact.
 
