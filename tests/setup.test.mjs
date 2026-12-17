@@ -21,7 +21,7 @@ function fixture() {
     waitForTimeout: async () => {}, locator: control}};
 }
 const request = {account:'owner@example.com', project:'demo-project', dry:true,
-  opts:{name:'Demo', 'app-name':'Demo', email:'owner@example.com', type:'desktop', origin:[], redirect:[]},
+  opts:{name:'Demo', app_name:'Demo', support_email:'owner@example.com', type:'desktop', origin:[], redirect:[]},
   rest:['openid']};
 for (const command of ['projectCreate','clientCreate','consentCreate','scopesAdd','apiEnable']) {
   test(command + ' preview never submits', async () => {

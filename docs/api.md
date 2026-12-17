@@ -145,6 +145,6 @@ The command selects the following fields. Items is empty except for APIs and sco
 |---|---|---|
 | projectCreate | name | project is the proposed ID during preview |
 | apiEnable | empty | items lists services. apis reports service and enabled, with already or would_enable when applicable |
-| consentCreate | app-name, email, internal | existing when checking a configured screen or after submission |
+| consentCreate | app_name, support_email, internal | existing when checking a configured screen or after submission |
 | scopesAdd | empty | items lists missing scopes from before the write |
 | clientCreate | name, type, origin and redirect lists | client_id after verification |

@@ -138,7 +138,7 @@ fn plan_step(step: &Step<'_>) -> Result<(&'static str, Value, Vec<String>), CliE
             check_email(&a.email)?;
             (
                 "consentCreate",
-                json!({"app-name":a.app_name,"email":a.email,"internal":a.internal}),
+                json!({"app_name":a.app_name,"support_email":a.email,"internal":a.internal}),
                 vec![],
             )
         }

@@ -122,13 +122,13 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     await go(page, '/auth/overview/create');
     if (!/\/auth\/overview\/create/.test(page.url())) return {existing:true};
     const form = page.locator('form:visible').first();
-    await (await need(form.getByRole('textbox', { name: 'App name' }), 'App name field')).fill(opts['app-name']);
+    await (await need(form.getByRole('textbox', { name: 'App name' }), 'App name field')).fill(opts.app_name);
     const combo = await need(form.getByRole('combobox'), 'User support email list');
     if ((await combo.getAttribute('aria-expanded')) !== 'true') await combo.click();
     await page.waitForTimeout(1200);
     const options = page.locator('[role=option]:visible');
     const texts = (await options.allInnerTexts()).map((t) => t.trim().toLowerCase());
-    const at = texts.indexOf(opts.email.toLowerCase());
+    const at = texts.indexOf(opts.support_email.toLowerCase());
     if (at < 0) fail(2, 'the support email list does not offer that address: the signed-in account or a group it manages must be it');
     await options.nth(at).click();
     await page.waitForTimeout(800);
@@ -140,7 +140,7 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     await form.getByRole('button', { name: 'Next' }).last().click();
     await page.waitForTimeout(2000);
     const contact = await need(form.getByRole('textbox', { name: 'Text field for emails' }), 'contact email field');
-    await contact.fill(opts.email);
+    await contact.fill(opts.support_email);
     await contact.press('Enter');
     await page.waitForTimeout(800);
     await form.getByRole('button', { name: 'Next' }).last().click();
