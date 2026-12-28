@@ -393,6 +393,17 @@ fn config_round_trip() {
 }
 
 #[test]
+fn a_start_never_takes_the_focus() {
+    let dir = sandbox();
+    gconsole(&dir)
+        .args(P)
+        .args(["browser", "start", "--focus"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("browser front"));
+}
+
+#[test]
 fn there_is_no_default_profile() {
     let dir = empty_sandbox();
     gconsole(&dir)

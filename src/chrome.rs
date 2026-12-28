@@ -209,6 +209,12 @@ pub fn install_interrupt_handler() {
         if let Ok(guard) = STARTED.lock() {
             if let Some(dir) = guard.as_ref() {
                 signal_all(&profile_pids(dir), Signal::Term);
+                // The owner's tabs go back once nothing writes there any more.
+                if wait_gone(dir, QUIT_TIMEOUT) {
+                    if let Err(e) = put_tabs_back(dir) {
+                        eprintln!("warning: {e}");
+                    }
+                }
             }
         }
         eprintln!("interrupted");
@@ -227,6 +233,15 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
     profile.ensure()?;
     let bin = binary()?;
     set_tabs_aside(&profile.dir)?;
+    // A start that fails half way leaves no Chrome behind, and the tabs in place.
+    launch(profile, &bin).inspect_err(|_| {
+        if let Err(e) = stop(profile) {
+            eprintln!("warning: {e}");
+        }
+    })
+}
+
+fn launch(profile: &Profile, bin: &Path) -> Result<(), CliError> {
     let args = [
         format!("--user-data-dir={}", profile.dir.display()),
         format!("--remote-debugging-port={}", profile.port),
@@ -237,7 +252,7 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
         // none, and `first_window` opens one in the background.
         "--no-startup-window".to_string(),
     ];
-    spawn(&bin, &args)?;
+    spawn(bin, &args)?;
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if cdp::version(profile.port).is_some() && state(profile) == State::Ours {
@@ -255,7 +270,9 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
     )))
 }
 
-/// Where a profile that restores its last tabs keeps them.
+/// Where a profile that restores its last tabs keeps them. Chrome has no flag
+/// that opens a prepared profile without them. Seen in Chrome 159; where a
+/// version keeps them elsewhere, nothing is moved.
 const TABS: &str = "Default/Sessions";
 const ASIDE: &str = "Default/Sessions.set-aside";
 
@@ -281,8 +298,13 @@ fn put_tabs_back(dir: &Path) -> Result<(), CliError> {
     if !aside.exists() {
         return Ok(());
     }
-    let _ = std::fs::remove_dir_all(&tabs);
-    std::fs::rename(&aside, &tabs).map_err(|e| CliError::Other(format!("putting the profile's saved tabs back: {e}")))
+    let removed = match std::fs::remove_dir_all(&tabs) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    removed
+        .and_then(|()| std::fs::rename(&aside, &tabs))
+        .map_err(|e| CliError::Other(format!("putting the profile's saved tabs back: {e}")))
 }
 
 /// The window the commands' tabs open in, behind the owner's.
@@ -404,6 +426,7 @@ fn is_browser(pid: u32) -> bool {
 /// quit over the debug port (so it writes its cookies), then SIGTERM, then
 /// SIGKILL. Returns whether anything was running.
 pub fn stop(profile: &Profile) -> Result<bool, CliError> {
+    // `quit` answers only once no Chrome of the profile is left.
     let stopped = quit(profile)?;
     put_tabs_back(&profile.dir)?;
     Ok(stopped)

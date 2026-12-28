@@ -32,7 +32,11 @@ pub fn start(ctx: &Ctx, focus: bool) -> Result<(), CliError> {
 pub fn front(ctx: &Ctx) -> Result<(), CliError> {
     let p = ctx.profile()?;
     chrome::front(&p)?;
-    let payload = json!({ "profile": p.name, "dir": p.dir, "port": p.port, "state": "running", "front": true });
+    let (state, other) = state_words(&chrome::state(&p));
+    let mut payload = json!({ "profile": p.name, "dir": p.dir, "port": p.port, "state": state, "front": true });
+    if let Some(o) = other {
+        payload["other_port"] = json!(o);
+    }
     output::emit(ctx.common.json, "browser-status", payload, |v| {
         println!("profile {}: in front", v["profile"].as_str().unwrap_or(""))
     });
@@ -58,16 +62,21 @@ pub fn stop(ctx: &Ctx) -> Result<(), CliError> {
 pub fn status(ctx: &Ctx) -> Result<(), CliError> {
     let p = ctx.profile()?;
     let mut payload = json!({ "profile": p.name, "dir": p.dir, "port": p.port });
-    let (state, other) = match chrome::state(&p) {
-        State::Ours => ("running", None),
-        State::Stopped => ("stopped", None),
-        State::PortTaken => ("port_taken", None),
-        State::ElsewhereOpen(port) => ("open_elsewhere", port),
-    };
+    let (state, other) = state_words(&chrome::state(&p));
     payload["state"] = json!(state);
     if let Some(o) = other {
         payload["other_port"] = json!(o);
     }
     output::emit(ctx.common.json, "browser-status", payload, |v| output::kv(v, 0));
     Ok(())
+}
+
+/// A state in browser-status/v1's words, and the other port it runs on.
+fn state_words(state: &State) -> (&'static str, Option<u16>) {
+    match state {
+        State::Ours => ("running", None),
+        State::Stopped => ("stopped", None),
+        State::PortTaken => ("port_taken", None),
+        State::ElsewhereOpen(port) => ("open_elsewhere", *port),
+    }
 }
