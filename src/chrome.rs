@@ -211,7 +211,8 @@ impl Drop for SetupTab {
     }
 }
 
-/// Stop Chrome on Ctrl-C if this process started it, then exit 130.
+/// Stop Chrome on Ctrl-C, SIGTERM or SIGHUP (a closed terminal) if this process
+/// started it, then exit 130. Without a window nobody would see it still run.
 pub fn install_interrupt_handler() {
     let _ = ctrlc::set_handler(|| {
         CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -443,8 +444,13 @@ fn tab_to_act_in(targets: &serde_json::Value) -> Option<String> {
 
 /// Whether the Chrome of these pids runs without a window.
 fn is_headless(pids: &[u32]) -> bool {
-    pids.iter()
-        .any(|p| command_of(*p).split_whitespace().any(|w| w.starts_with("--headless")))
+    pids.iter().any(|p| has_headless_flag(&command_of(*p)))
+}
+
+fn has_headless_flag(command: &str) -> bool {
+    command
+        .split_whitespace()
+        .any(|w| w == "--headless" || w.starts_with("--headless="))
 }
 
 fn no_window(profile: &Profile) -> CliError {
@@ -561,7 +567,16 @@ impl Running {
             State::Ours if show == Show::Window && is_headless(&profile_pids(&profile.dir)) => {
                 return Err(no_window(profile))
             }
-            State::Ours => false,
+            State::Ours => {
+                // Nobody sees one that a killed command left behind.
+                if is_headless(&profile_pids(&profile.dir)) {
+                    eprintln!(
+                        "note: profile {n}'s Chrome was already running without a window, with its DevTools port open, and stays running: `gconsole --profile {n} browser stop` ends it",
+                        n = profile.name
+                    );
+                }
+                false
+            }
             State::Stopped => {
                 if let Ok(mut g) = STARTED.lock() {
                     *g = Some(profile.dir.clone());
@@ -657,6 +672,20 @@ mod tests {
         for show in [Show::Nothing, Show::Window] {
             assert!(chrome_args(&profile, show).iter().any(|a| a == "--no-startup-window"));
         }
+    }
+
+    #[test]
+    fn a_window_is_told_from_none() {
+        let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+        assert!(has_headless_flag(&format!(
+            "{chrome} --no-startup-window --headless=new"
+        )));
+        assert!(has_headless_flag(&format!("{chrome} --headless")));
+        assert!(!has_headless_flag(&format!("{chrome} --no-startup-window")));
+        assert!(!has_headless_flag(&format!(
+            "{chrome} --user-data-dir=/tmp/x--headless=new"
+        )));
+        assert!(!has_headless_flag(""));
     }
 
     #[test]

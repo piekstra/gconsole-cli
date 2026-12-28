@@ -25,7 +25,9 @@ gconsole stores no token and reads nothing from the keychain itself.
 
 Chrome's DevTools port (127.0.0.1, a port derived from the profile's path) has no authentication:
 any process on the machine can drive the signed-in account while it is open. gconsole starts Chrome
-for one command and stops it when the command ends, Ctrl-C included. `browser start` and
+for one command and stops it when the command ends, Ctrl-C, SIGTERM and a closed terminal
+included. It has no window, so one left behind by a SIGKILL or a crash shows nothing on the screen:
+the next command on the profile says it is still running, and `browser status` shows it. `browser start` and
 `auth login --keep-open` leave it running on purpose; `browser stop` ends it.
 
 ## Secrets

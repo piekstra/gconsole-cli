@@ -14,7 +14,10 @@ Commands work with no window, so none of them takes the keyboard from whoever is
 **Added**
 
 - `browser start --window`, for a step the owner does by hand. `browser start` has no window.
-- `browser front` says so when Chrome runs without a window.
+- `browser front`, `auth login` and `consent create` say so when Chrome runs without a window:
+  `browser stop` it first.
+- SIGTERM and a closed terminal stop the command's Chrome, as Ctrl-C does. A command that finds
+  one already running without a window says so, and how to stop it.
 
 ## 0.4.0 — unreleased
 
