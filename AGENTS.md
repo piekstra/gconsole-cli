@@ -30,11 +30,11 @@ settings that have no public API. Unofficial; not affiliated with Google.
   at the browser level (`Target.getTargetInfo`), never the page.
 - **Chrome is open only while working.** A command that starts Chrome stops it on exit, Ctrl-C
   included (`chrome::Running`). Only `browser start` and `auth login --keep-open` leave it running.
-- **Never in front.** Chrome starts through `open -g` with `--no-startup-window`, and every
-  `Target.createTarget` is `background: true`: without it Chrome takes the keyboard from whoever is
-  typing. No `bringToFront` in `setup.mjs`. `browser front` (`chrome::front`) is the only way
-  forward.
-- **Never headless** (headless Chrome on macOS cannot decrypt the profile's cookies).
+- **No window** (`Show::Nothing`, `--headless=new`) for anything the CLI does itself: a window can
+  take the keyboard from whoever is typing. `Show::Window` only for a step the owner does in it.
+  There, Chrome starts with `--no-startup-window` and every `Target.createTarget` is
+  `background: true`; no `bringToFront` in `setup.mjs`. `browser front` (`chrome::front`) is the
+  only way forward.
 - **`--profile <NAME>` is required** on every command that uses a sign-in
   (`require_without_adopt`, first, before Chrome); no default, no variable. `--project` or the
   profile's `project` setting names the project; no variable does.

@@ -140,8 +140,12 @@ struct LoginArgs {
 
 #[derive(Subcommand, Debug)]
 enum BrowserCmd {
-    /// Start the profile's Chrome behind the other windows, and leave it running.
+    /// Start the profile's Chrome and leave it running, with no window.
     Start {
+        /// With a window, for a step the owner does in it. It is meant to open
+        /// behind the others, but macOS can bring it forward: ask first.
+        #[arg(long)]
+        window: bool,
         /// Gone: `browser front` brings the window forward.
         #[arg(long, hide = true)]
         focus: bool,
@@ -444,7 +448,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         }
         Command::Auth(AuthCmd::Status { offline }) => commands::auth::status(ctx, *offline),
         Command::Auth(AuthCmd::Logout { forget, force }) => commands::auth::logout(ctx, *forget, *force),
-        Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(ctx, *focus),
+        Command::Browser(BrowserCmd::Start { window, focus }) => commands::browser::start(ctx, *window, *focus),
         Command::Browser(BrowserCmd::Front) => commands::browser::front(ctx),
         Command::Browser(BrowserCmd::Stop) => commands::browser::stop(ctx),
         Command::Browser(BrowserCmd::Status) => commands::browser::status(ctx),

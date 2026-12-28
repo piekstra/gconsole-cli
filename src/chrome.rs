@@ -1,10 +1,11 @@
 //! The profile's Chrome: found by its exact `--user-data-dir=` argument,
-//! started with a window and a loopback DevTools port, and stopped.
+//! started with a loopback DevTools port, and stopped.
 //!
-//! A window and never `--headless`: headless Chrome on macOS uses a stand-in
-//! keychain, cannot decrypt the profile's saved cookies, and the account
-//! looks signed out. Real Chrome and not Playwright's Chromium, which Google
-//! often refuses to sign in.
+//! With no window (`--headless=new`), so that no command takes the keyboard
+//! from whoever is typing. This mode reads the profile's saved sign-in; the
+//! older headless mode did not. A window opens only for a step the owner does
+//! in it ([`Show::Window`]). Real Chrome and not Playwright's Chromium, which
+//! Google often refuses to sign in.
 //!
 //! The DevTools port has no authentication: while it is open, any process on
 //! this machine can drive the signed-in account. So a command that starts
@@ -29,6 +30,16 @@ const SETTLE: Duration = Duration::from_millis(1500);
 /// How long a stop waits for Chrome to quit by itself, and again after
 /// SIGTERM.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether Chrome shows a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    /// None: for everything the CLI does itself.
+    Nothing,
+    /// One, meant to open behind the owner's others, for a step they do in it.
+    /// macOS can still bring it forward as it opens.
+    Window,
+}
 
 /// What is on the profile's port and in its folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,7 +235,7 @@ pub fn install_interrupt_handler() {
 
 /// Start the profile's Chrome, behind the owner's other windows. Only
 /// [`front`] brings it forward.
-pub fn start(profile: &Profile) -> Result<(), CliError> {
+pub fn start(profile: &Profile, show: Show) -> Result<(), CliError> {
     match state(profile) {
         State::Ours => return Ok(()),
         State::Stopped => {}
@@ -234,15 +245,15 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
     let bin = binary()?;
     set_tabs_aside(&profile.dir)?;
     // A start that fails half way leaves no Chrome behind, and the tabs in place.
-    launch(profile, &bin).inspect_err(|_| {
+    launch(profile, &bin, show).inspect_err(|_| {
         if let Err(e) = stop(profile) {
             eprintln!("warning: {e}");
         }
     })
 }
 
-fn launch(profile: &Profile, bin: &Path) -> Result<(), CliError> {
-    let args = [
+fn chrome_args(profile: &Profile, show: Show) -> Vec<String> {
+    let mut args = vec![
         format!("--user-data-dir={}", profile.dir.display()),
         format!("--remote-debugging-port={}", profile.port),
         "--remote-debugging-address=127.0.0.1".to_string(),
@@ -252,13 +263,24 @@ fn launch(profile: &Profile, bin: &Path) -> Result<(), CliError> {
         // none, and `first_window` opens one in the background.
         "--no-startup-window".to_string(),
     ];
-    spawn(bin, &args)?;
+    if show == Show::Nothing {
+        args.push("--headless=new".into());
+        // The console folds its menus away in a narrow page.
+        args.push("--window-size=1400,1000".into());
+    }
+    args
+}
+
+fn launch(profile: &Profile, bin: &Path, show: Show) -> Result<(), CliError> {
+    spawn(bin, &chrome_args(profile, show), show)?;
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if cdp::version(profile.port).is_some() && state(profile) == State::Ours {
             // The port answers before Chrome has finished starting; a window
             // opened that early can come forward.
-            std::thread::sleep(SETTLE);
+            if show == Show::Window {
+                std::thread::sleep(SETTLE);
+            }
             return first_window(profile.port);
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -319,10 +341,12 @@ fn first_window(port: u16) -> Result<(), CliError> {
 }
 
 /// Launch Chrome detached from this process, so it outlives a command that
-/// keeps it open. On macOS through `open -n -g`, which leaves the window
-/// behind the current app and the keyboard where it is.
-fn spawn(bin: &Path, args: &[String]) -> Result<(), CliError> {
-    let bundle = bin.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
+/// keeps it open. One with a window goes through `open -n -g` on macOS, which
+/// does not ask for it to come forward.
+fn spawn(bin: &Path, args: &[String], show: Show) -> Result<(), CliError> {
+    let bundle = bin
+        .ancestors()
+        .find(|p| show == Show::Window && p.extension().is_some_and(|e| e == "app"));
     let mut cmd = match bundle {
         Some(app) if cfg!(target_os = "macos") => {
             let mut c = Command::new("open");
@@ -364,6 +388,9 @@ fn spawn(bin: &Path, args: &[String]) -> Result<(), CliError> {
 /// forward, for an owner who has said they are ready.
 pub fn front(profile: &Profile) -> Result<(), CliError> {
     let pids = profile_pids(&profile.dir);
+    if is_headless(&pids) {
+        return Err(no_window(profile));
+    }
     let state = state(profile);
     if state == State::Ours {
         let mut cdp = Cdp::connect(profile.port)?;
@@ -414,12 +441,31 @@ fn tab_to_act_in(targets: &serde_json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether the Chrome of these pids runs without a window.
+fn is_headless(pids: &[u32]) -> bool {
+    pids.iter()
+        .any(|p| command_of(*p).split_whitespace().any(|w| w.starts_with("--headless")))
+}
+
+fn no_window(profile: &Profile) -> CliError {
+    CliError::Other(format!(
+        "profile {n}'s Chrome runs without a window: gconsole --profile {n} browser stop, then browser start --window",
+        n = profile.name
+    ))
+}
+
+fn command_of(pid: u32) -> String {
+    Command::new("ps")
+        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
 /// Whether `pid` is the browser itself and not one of its helpers.
 fn is_browser(pid: u32) -> bool {
-    Command::new("ps")
-        .args(["-o", "command=", "-p", &pid.to_string()])
-        .output()
-        .is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains(" --type="))
+    let command = command_of(pid);
+    !command.is_empty() && !command.contains(" --type=")
 }
 
 /// Stop every Chrome of this profile, on whatever port it runs: ask it to
@@ -507,16 +553,20 @@ pub struct Running {
 }
 
 impl Running {
-    /// Use the profile's running Chrome, or start one in the background.
-    pub fn ensure(profile: &Profile) -> Result<Running, CliError> {
+    /// Use the profile's running Chrome, or start one. A step that needs a window
+    /// refuses a running Chrome that has none.
+    pub fn ensure(profile: &Profile, show: Show) -> Result<Running, CliError> {
         let s = state(profile);
         let started_here = match s {
+            State::Ours if show == Show::Window && is_headless(&profile_pids(&profile.dir)) => {
+                return Err(no_window(profile))
+            }
             State::Ours => false,
             State::Stopped => {
                 if let Ok(mut g) = STARTED.lock() {
                     *g = Some(profile.dir.clone());
                 }
-                start(profile)?;
+                start(profile, show)?;
                 true
             }
             other => return Err(unusable(profile, &other)),
@@ -594,6 +644,19 @@ mod tests {
         put_tabs_back(&dir).unwrap();
         assert_eq!(read(), "owner");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_window_only_where_the_owner_acts() {
+        let dir = Path::new("/Users/someone/.local/share/gconsole/profiles/demo");
+        let profile = Profile::resolve("demo", dir, None).unwrap();
+        let headless = |show| chrome_args(&profile, show).iter().any(|a| a == "--headless=new");
+        assert!(headless(Show::Nothing));
+        assert!(!headless(Show::Window));
+        // Even then Chrome starts with none: its own first window comes forward.
+        for show in [Show::Nothing, Show::Window] {
+            assert!(chrome_args(&profile, show).iter().any(|a| a == "--no-startup-window"));
+        }
     }
 
     #[test]

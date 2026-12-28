@@ -18,7 +18,7 @@ Use `gcloud` for IAM and billing.
 ## How it works
 
 Google refuses scripted sign-ins, so the owner signs in once, in a dedicated Chrome profile: real
-Chrome, with a window and a DevTools port on 127.0.0.1. Each command then opens a background tab on
+Chrome, with a DevTools port on 127.0.0.1. Each command then opens a background tab on
 the console in that profile and makes the same requests the console's own pages make, from inside
 the page. The session stays in Chrome: the CLI never reads a cookie or a token, and the page
 removes every secret field from an answer before the CLI sees it. Every write is read back, and a
@@ -27,11 +27,9 @@ write that does not show in the read-back fails (exit 5).
 Chrome is started for the command and stopped when it ends, because its DevTools port has no
 authentication: while it runs, any process on the machine can drive the signed-in account.
 
-No command takes the focus: Chrome starts with no window and opens one in the background, and its
-tabs open there. `browser front` alone brings the window forward, for a step the owner has to do.
-
-Not headless: headless Chrome on macOS cannot decrypt the profile's saved cookies, and the account
-looks signed out.
+No command takes the focus: Chrome runs without a window (`--headless=new`). A window opens only for
+a step the owner does in it: `auth login`, `consent create`, or `browser start --window`. macOS can
+bring that window forward as it opens, so ask first; `browser front` brings it forward on purpose.
 
 ## Install
 

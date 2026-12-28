@@ -12,7 +12,7 @@ use pk_cli_config::profile::ProfileName;
 use pk_cli_config::ConfigStore;
 use pk_cli_core::{CliError, CommonArgs};
 
-use crate::chrome::Running;
+use crate::chrome::{Running, Show};
 use crate::config::Config;
 use crate::console::Console;
 use crate::profile::Profile;
@@ -57,6 +57,11 @@ impl Ctx<'_> {
     /// returned value drops), a new tab on the project's Google Auth
     /// Platform page (or the console's welcome page without a project).
     pub fn console(&self, project: Option<&str>) -> Result<Console, CliError> {
+        self.console_showing(project, Show::Nothing)
+    }
+
+    /// [`Ctx::console`], with a window where the owner has a step to do in it.
+    pub fn console_showing(&self, project: Option<&str>, show: Show) -> Result<Console, CliError> {
         let account = self.account()?;
         let profile = self.profile()?;
         if !profile.exists() {
@@ -65,7 +70,7 @@ impl Ctx<'_> {
                 p = profile.name
             )));
         }
-        let running = Running::ensure(&profile)?;
+        let running = Running::ensure(&profile, show)?;
         Console::open(running, &account, project)
     }
 

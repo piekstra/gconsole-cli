@@ -4,10 +4,10 @@ use pk_cli_core::{output, CliError};
 use serde_json::json;
 
 use super::Ctx;
-use crate::chrome::{self, Running, State};
+use crate::chrome::{self, Running, Show, State};
 
-/// Start the profile's Chrome and leave it running, behind the other windows.
-pub fn start(ctx: &Ctx, focus: bool) -> Result<(), CliError> {
+/// Start the profile's Chrome and leave it running, with no window unless asked.
+pub fn start(ctx: &Ctx, window: bool, focus: bool) -> Result<(), CliError> {
     if focus {
         return Err(CliError::Usage(format!(
             "a start never takes the focus: run `gconsole --profile {} browser front` when the owner is ready to act",
@@ -16,7 +16,7 @@ pub fn start(ctx: &Ctx, focus: bool) -> Result<(), CliError> {
     }
     let p = ctx.profile()?;
     p.ensure()?;
-    let mut running = Running::ensure(&p)?;
+    let mut running = Running::ensure(&p, if window { Show::Window } else { Show::Nothing })?;
     let started = running.started_here();
     running.keep_open();
     ctx.note(&format!(
