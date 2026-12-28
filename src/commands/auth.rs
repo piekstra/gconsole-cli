@@ -7,7 +7,7 @@ use pk_cli_core::{confirm, output, CliError};
 use serde_json::{json, Value};
 
 use super::Ctx;
-use crate::chrome::{self, Running};
+use crate::chrome::{self, Running, Show};
 use crate::config::Config;
 use crate::console;
 use crate::page::Tab;
@@ -42,7 +42,7 @@ pub fn login(ctx: &mut Ctx, dir: Option<&Path>, wait: Duration, keep_open: bool)
     let profile = ctx.cfg.profile(&name)?;
     profile.ensure()?;
 
-    let mut running = Running::ensure(&profile)?;
+    let mut running = Running::ensure(&profile, Show::Window)?;
     let mut tab = Tab::open(running.port())?;
     tab.close_blank_others()?;
     tab.navigate(

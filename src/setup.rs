@@ -240,7 +240,12 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
             None
         }
     };
-    let mut console = ctx.console(project)?;
+    // The policy agreement is the owner's click, in the window.
+    let show = match step {
+        Step::Consent(_) if !dry => gconsole::chrome::Show::Window,
+        _ => gconsole::chrome::Show::Nothing,
+    };
+    let mut console = ctx.console_showing(project, show)?;
     let mut result = json!({"command":command,"project":project,"dry_run":dry,"options":opts,"items":rest});
     let mut marker = None;
     let mut proposed = None;

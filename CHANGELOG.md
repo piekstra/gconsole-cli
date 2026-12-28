@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 — unreleased
+
+Commands work with no window, so none of them takes the keyboard from whoever is typing.
+
+**Changed**
+
+- Chrome runs with `--headless=new`, which reads the profile's saved sign-in. The older headless
+  mode did not, which is why gconsole used a window until now.
+- A window opens only for a step the owner does in it: `auth login`, and `consent create` without
+  `--dry-run`. macOS can still bring it forward as it opens, so ask the owner first.
+
+**Added**
+
+- `browser start --window`, for a step the owner does by hand. `browser start` has no window.
+- `browser front`, `auth login` and `consent create` say so when Chrome runs without a window:
+  `browser stop` it first.
+- SIGTERM and a closed terminal stop the command's Chrome, as Ctrl-C does. A command that finds
+  one already running without a window says so, and how to stop it.
+
 ## 0.4.0 — unreleased
 
 No command takes the keyboard from whoever is typing.
