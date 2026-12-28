@@ -179,9 +179,8 @@ export async function submit(page, {command, project: P, account, dry, opts, res
     await need(form.getByRole('checkbox', { name: /User Data Policy/ }), 'User Data Policy agreement');
     if (dry) return ({ command, project: P, dry_run: true, audience: audience.toLowerCase(), waiting_on: 'the owner\'s agreement' });
     // The agreement is the owner's: they tick it and press Create.
+    // The window stays where it is; `gconsole browser front` is their way to it.
     submitted = true;
-    await page.bringToFront();
-
     const minutes = 15;
     for (let i = 0; i < minutes * 12; i++) {
       await sleep(5000);

@@ -52,6 +52,7 @@ const COMMANDS: &[&[&str]] = &[
     &["auth", "status"],
     &["auth", "logout"],
     &["browser", "start"],
+    &["browser", "front"],
     &["browser", "stop"],
     &["browser", "status"],
     &["profiles", "list"],
@@ -389,6 +390,17 @@ fn config_round_trip() {
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(said.contains(way), "{said}");
     }
+}
+
+#[test]
+fn a_start_never_takes_the_focus() {
+    let dir = sandbox();
+    gconsole(&dir)
+        .args(P)
+        .args(["browser", "start", "--focus"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("browser front"));
 }
 
 #[test]
