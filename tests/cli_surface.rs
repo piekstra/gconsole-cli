@@ -52,6 +52,7 @@ const COMMANDS: &[&[&str]] = &[
     &["auth", "status"],
     &["auth", "logout"],
     &["browser", "start"],
+    &["browser", "front"],
     &["browser", "stop"],
     &["browser", "status"],
     &["profiles", "list"],

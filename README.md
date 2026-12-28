@@ -27,6 +27,9 @@ write that does not show in the read-back fails (exit 5).
 Chrome is started for the command and stopped when it ends, because its DevTools port has no
 authentication: while it runs, any process on the machine can drive the signed-in account.
 
+No command takes the focus: Chrome starts with no window and opens one in the background, and its
+tabs open there. `browser front` alone brings the window forward, for a step the owner has to do.
+
 Not headless: headless Chrome on macOS cannot decrypt the profile's saved cookies, and the account
 looks signed out.
 
@@ -47,7 +50,8 @@ gconsole --profile work auth login --account owner@example.com
 ```
 
 Each Google account is a profile, added once with `profiles add`. A Chrome window opens on Google's sign-in. The owner signs in there (password and second step);
-the CLI reads only the tab's address and reports signed in once the console loads. The profile
+the CLI reads only the tab's address and reports signed in once the console loads. The window opens behind the others;
+`gconsole --profile work browser front` brings it forward when the owner is ready. The profile
 keeps the sign-in; Google may ask again after some days. `gconsole --profile work auth status` checks it.
 
 Profile names are 1 to 32 lowercase letters, digits, `-` or `_`; a profile of gconsole 0.2 or earlier with

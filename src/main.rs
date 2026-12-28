@@ -140,12 +140,15 @@ struct LoginArgs {
 
 #[derive(Subcommand, Debug)]
 enum BrowserCmd {
-    /// Start the profile's Chrome and leave it running.
+    /// Start the profile's Chrome behind the other windows, and leave it running.
     Start {
-        /// Bring the window forward.
-        #[arg(long)]
+        /// Gone: `browser front` brings the window forward.
+        #[arg(long, hide = true)]
         focus: bool,
     },
+    /// Bring the running window forward. Only once the owner has said they
+    /// are ready to act in it: it takes the keyboard.
+    Front,
     /// Stop every Chrome running on the profile.
     Stop,
     /// What runs on the profile and its port (browser-status/v1).
@@ -442,6 +445,7 @@ fn run(cli: &Cli) -> Result<(), CliError> {
         Command::Auth(AuthCmd::Status { offline }) => commands::auth::status(ctx, *offline),
         Command::Auth(AuthCmd::Logout { forget, force }) => commands::auth::logout(ctx, *forget, *force),
         Command::Browser(BrowserCmd::Start { focus }) => commands::browser::start(ctx, *focus),
+        Command::Browser(BrowserCmd::Front) => commands::browser::front(ctx),
         Command::Browser(BrowserCmd::Stop) => commands::browser::stop(ctx),
         Command::Browser(BrowserCmd::Status) => commands::browser::status(ctx),
         Command::Project(ProjectCmd::Create { name, write, reconcile }) => {

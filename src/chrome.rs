@@ -214,9 +214,9 @@ pub fn install_interrupt_handler() {
     });
 }
 
-/// Start the profile's Chrome. `focus` brings the window forward (for the
-/// owner's sign-in); otherwise it opens behind the current app.
-pub fn start(profile: &Profile, focus: bool) -> Result<(), CliError> {
+/// Start the profile's Chrome, behind the owner's other windows. Only
+/// [`front`] brings it forward.
+pub fn start(profile: &Profile) -> Result<(), CliError> {
     match state(profile) {
         State::Ours => return Ok(()),
         State::Stopped => {}
@@ -230,13 +230,15 @@ pub fn start(profile: &Profile, focus: bool) -> Result<(), CliError> {
         "--remote-debugging-address=127.0.0.1".to_string(),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "about:blank".to_string(),
+        // Chrome shows its own first window as the active one: it starts with
+        // none, and `first_window` opens one in the background.
+        "--no-startup-window".to_string(),
     ];
-    spawn(&bin, &args, focus)?;
+    spawn(&bin, &args)?;
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if cdp::version(profile.port).is_some() && state(profile) == State::Ours {
-            return Ok(());
+            return first_window(profile.port);
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -247,18 +249,26 @@ pub fn start(profile: &Profile, focus: bool) -> Result<(), CliError> {
     )))
 }
 
+/// The window the commands' tabs open in, behind the owner's.
+fn first_window(port: u16) -> Result<(), CliError> {
+    Cdp::connect(port)?.call(
+        None,
+        "Target.createTarget",
+        json!({"url": "about:blank", "background": true, "newWindow": true}),
+        Duration::from_secs(10),
+    )?;
+    Ok(())
+}
+
 /// Launch Chrome detached from this process, so it outlives a command that
-/// keeps it open. On macOS through `open -n`, which with `-g` leaves the
-/// window behind the current app.
-fn spawn(bin: &Path, args: &[String], focus: bool) -> Result<(), CliError> {
+/// keeps it open. On macOS through `open -n -g`, which leaves the window
+/// behind the current app and the keyboard where it is.
+fn spawn(bin: &Path, args: &[String]) -> Result<(), CliError> {
     let bundle = bin.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
     let mut cmd = match bundle {
         Some(app) if cfg!(target_os = "macos") => {
             let mut c = Command::new("open");
-            c.arg("-n");
-            if !focus {
-                c.arg("-g");
-            }
+            c.args(["-n", "-g"]);
             c.arg("-a").arg(app).arg("--args").args(args);
             c
         }
@@ -289,6 +299,69 @@ fn spawn(bin: &Path, args: &[String], focus: bool) -> Result<(), CliError> {
         let _ = child.wait();
     }
     Ok(())
+}
+
+/// Bring the profile's window forward, on the tab the owner has to act in: the
+/// one gconsole opened, not the blank one Chrome starts with. The only way
+/// forward, for an owner who has said they are ready.
+pub fn front(profile: &Profile) -> Result<(), CliError> {
+    let pids = profile_pids(&profile.dir);
+    let state = state(profile);
+    if state == State::Ours {
+        let mut cdp = Cdp::connect(profile.port)?;
+        let targets = cdp.call(None, "Target.getTargets", json!({}), Duration::from_secs(5))?;
+        if let Some(id) = tab_to_act_in(&targets) {
+            cdp.call(
+                None,
+                "Target.activateTarget",
+                json!({ "targetId": id }),
+                Duration::from_secs(5),
+            )?;
+        }
+    }
+    let pid = pids.iter().copied().find(|p| is_browser(*p)).ok_or_else(|| {
+        CliError::Other(format!(
+            "profile {n}'s Chrome is not running: gconsole --profile {n} browser start",
+            n = profile.name
+        ))
+    })?;
+    if !cfg!(target_os = "macos") {
+        return Err(CliError::Other(
+            "bringing the window forward works on macOS only: click it".into(),
+        ));
+    }
+    let script = format!(
+        "ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}).activateWithOptions(3)"
+    );
+    let out = Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", &script])
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| CliError::Other(format!("osascript: {e}")))?;
+    if String::from_utf8_lossy(&out.stdout).trim() != "true" {
+        return Err(CliError::Other(
+            "macOS did not bring the window forward: click it".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The first page that is on a site, in Chrome's order (last used first).
+fn tab_to_act_in(targets: &serde_json::Value) -> Option<String> {
+    targets["targetInfos"]
+        .as_array()?
+        .iter()
+        .find(|t| t["type"] == "page" && t["url"].as_str().is_some_and(|u| u.starts_with("https://")))?["targetId"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Whether `pid` is the browser itself and not one of its helpers.
+fn is_browser(pid: u32) -> bool {
+    Command::new("ps")
+        .args(["-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|o| !String::from_utf8_lossy(&o.stdout).contains(" --type="))
 }
 
 /// Stop every Chrome of this profile, on whatever port it runs: ask it to
@@ -371,11 +444,6 @@ pub struct Running {
 impl Running {
     /// Use the profile's running Chrome, or start one in the background.
     pub fn ensure(profile: &Profile) -> Result<Running, CliError> {
-        Running::ensure_with(profile, false)
-    }
-
-    /// As [`Running::ensure`], with the window brought forward if it starts.
-    pub fn ensure_with(profile: &Profile, focus: bool) -> Result<Running, CliError> {
         let s = state(profile);
         let started_here = match s {
             State::Ours => false,
@@ -383,7 +451,7 @@ impl Running {
                 if let Ok(mut g) = STARTED.lock() {
                     *g = Some(profile.dir.clone());
                 }
-                start(profile, focus)?;
+                start(profile)?;
                 true
             }
             other => return Err(unusable(profile, &other)),
@@ -428,6 +496,17 @@ impl Drop for Running {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn front_shows_the_tab_with_a_site() {
+        let targets = json!({"targetInfos": [
+            {"type": "page", "targetId": "A", "url": "about:blank"},
+            {"type": "iframe", "targetId": "B", "url": "https://example.com/frame"},
+            {"type": "page", "targetId": "C", "url": "https://accounts.google.com/v3/signin"},
+        ]});
+        assert_eq!(tab_to_act_in(&targets).as_deref(), Some("C"));
+        assert_eq!(tab_to_act_in(&json!({"targetInfos": []})), None);
+    }
 
     #[test]
     fn ps_match_is_exact() {

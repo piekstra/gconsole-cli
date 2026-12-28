@@ -22,21 +22,18 @@ pub struct Tab<T: Transport = WsTransport> {
 impl Tab<WsTransport> {
     /// Open a new background tab in the Chrome on `port`.
     pub fn open(port: u16) -> Result<Self, CliError> {
-        Tab::open_on(Cdp::connect(port)?, true)
-    }
-
-    /// Open a new tab in front, for the owner to use.
-    pub fn open_visible(port: u16) -> Result<Self, CliError> {
-        Tab::open_on(Cdp::connect(port)?, false)
+        Tab::open_on(Cdp::connect(port)?)
     }
 }
 
 impl<T: Transport> Tab<T> {
-    pub fn open_on(mut cdp: Cdp<T>, background: bool) -> Result<Self, CliError> {
+    /// `background`, always: a tab opened without it brings Chrome forward and
+    /// takes the keyboard from whoever is typing.
+    pub fn open_on(mut cdp: Cdp<T>) -> Result<Self, CliError> {
         let created = cdp.call(
             None,
             "Target.createTarget",
-            json!({"url": "about:blank", "background": background}),
+            json!({"url": "about:blank", "background": true}),
             CALL,
         )?;
         let target = created["targetId"]
@@ -253,7 +250,7 @@ mod tests {
             vec![json!({"id":m["id"],"result":{"targetId":"setup","sessionId":"new"}})]
         });
         let interrupted = || -> Result<(), CliError> {
-            let tab = Tab::open_on(Cdp::new(browser), true)?;
+            let tab = Tab::open_on(Cdp::new(browser))?;
             assert_eq!(tab.target_id(), "setup");
             let slot = std::sync::Mutex::new(Some(tab));
             // The same callback runs before exit(130), without unwinding.
@@ -268,7 +265,7 @@ mod tests {
 
     #[test]
     fn open_navigate_eval_close() {
-        let mut tab = Tab::open_on(Cdp::new(browser()), true).unwrap();
+        let mut tab = Tab::open_on(Cdp::new(browser())).unwrap();
         tab.navigate("https://console.cloud.google.com/", Duration::from_secs(1))
             .unwrap();
         assert_eq!(tab.href().unwrap(), "https://console.cloud.google.com/auth/audience");
@@ -289,7 +286,7 @@ mod tests {
                 _ => vec![json!({"id": id, "result": {}})],
             }
         });
-        let mut tab = Tab::open_on(Cdp::new(slow), true).unwrap();
+        let mut tab = Tab::open_on(Cdp::new(slow)).unwrap();
         let started = Instant::now();
         let err = tab
             .navigate("https://console.cloud.google.com/", Duration::from_millis(300))

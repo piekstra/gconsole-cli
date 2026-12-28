@@ -42,8 +42,8 @@ pub fn login(ctx: &mut Ctx, dir: Option<&Path>, wait: Duration, keep_open: bool)
     let profile = ctx.cfg.profile(&name)?;
     profile.ensure()?;
 
-    let mut running = Running::ensure_with(&profile, true)?;
-    let mut tab = Tab::open_visible(running.port())?;
+    let mut running = Running::ensure(&profile)?;
+    let mut tab = Tab::open(running.port())?;
     tab.close_blank_others()?;
     tab.navigate(
         &console::console_url("/welcome", None, &account),
@@ -53,7 +53,7 @@ pub fn login(ctx: &mut Ctx, dir: Option<&Path>, wait: Duration, keep_open: bool)
     let mut href = tab.address()?.unwrap_or_default();
     if !console::is_console(&href) {
         ctx.note(&format!(
-            "Sign in as {account} in the Chrome window that opened (profile {name}). Waiting up to {} min; only the tab's address is read.",
+            "A Chrome window for profile {name} is open behind the others: sign in there as {account}. `gconsole --profile {name} browser front` brings it forward when the owner is ready. Waiting up to {} min; only the tab's address is read.",
             wait.as_secs() / 60
         ));
         let deadline = Instant::now() + wait;

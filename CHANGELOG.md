@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 — unreleased
+
+No command takes the keyboard from whoever is typing.
+
+**Added**
+
+- `browser front` brings the profile's window forward, on the tab the owner has to act in. It is
+  the only command that does, for an owner who has said they are ready.
+
+**Changed**
+
+- Chrome starts with no window and opens its first one in the background. It used to open with a
+  window of its own, which Chrome shows as the active one.
+- `auth login` opens the sign-in behind the other windows, and names `browser front`.
+- `consent create` leaves the window where it is at the policy step.
+
+**Breaking**
+
+- `browser start --focus` exits 2 and names `browser front`. It never did anything when Chrome was
+  already running.
+
 ## 0.3.1 — unreleased
 
 **Fixed**

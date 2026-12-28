@@ -286,7 +286,7 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
     result["items"] = json!(rest);
     if !matches!(step, Step::Scopes(_)) || !rest.is_empty() {
         let mut request = json!({"command":command,"opts":opts,"project":project,"account":console.account,
-            "port":console.running.port(),"rest":rest,"dry":dry,"marker":marker,"proposed":proposed});
+            "port":console.running.port(),"profile":console.running.profile.name.as_str(),"rest":rest,"dry":dry,"marker":marker,"proposed":proposed});
         let form = if matches!(step, Step::Api(_)) {
             enable_services(&mut request, &rest, form)?
         } else {
@@ -355,7 +355,7 @@ pub fn run(ctx: &Ctx, project: Option<&str>, step: Step, write: &WriteArgs) -> R
 
 fn form(request: &Value) -> Result<Value, CliError> {
     if request["command"] == "consentCreate" && request["dry"] == false {
-        eprintln!("If setup opens the policy step, review the terms and press Create in Chrome within 15 minutes.");
+        eprintln!("If setup opens the policy step, the owner reviews the terms and presses Create in Chrome within 15 minutes. The window stays behind the others: `gconsole --profile {} browser front` brings it forward when they are ready.", request["profile"].as_str().unwrap_or("<name>"));
     }
     let base = runtime()?;
     let tab = gconsole::page::Tab::open(request["port"].as_u64().ok_or_else(mismatch)? as u16)?;
