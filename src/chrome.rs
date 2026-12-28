@@ -24,6 +24,8 @@ use crate::profile::Profile;
 
 /// How long a start waits for the debug port.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long Chrome gets to finish starting before its first window opens.
+const SETTLE: Duration = Duration::from_millis(1500);
 /// How long a stop waits for Chrome to quit by itself, and again after
 /// SIGTERM.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -224,6 +226,7 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
     }
     profile.ensure()?;
     let bin = binary()?;
+    set_tabs_aside(&profile.dir)?;
     let args = [
         format!("--user-data-dir={}", profile.dir.display()),
         format!("--remote-debugging-port={}", profile.port),
@@ -238,6 +241,9 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {
         if cdp::version(profile.port).is_some() && state(profile) == State::Ours {
+            // The port answers before Chrome has finished starting; a window
+            // opened that early can come forward.
+            std::thread::sleep(SETTLE);
             return first_window(profile.port);
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -247,6 +253,36 @@ pub fn start(profile: &Profile) -> Result<(), CliError> {
         profile.port,
         START_TIMEOUT.as_secs()
     )))
+}
+
+/// Where a profile that restores its last tabs keeps them.
+const TABS: &str = "Default/Sessions";
+const ASIDE: &str = "Default/Sessions.set-aside";
+
+/// Restored tabs come to the front with the first window, so they wait aside
+/// while Chrome works. One already aside is the owner's, from a run that was cut
+/// short: then the tabs in place are only gconsole's own.
+fn set_tabs_aside(dir: &Path) -> Result<(), CliError> {
+    let (tabs, aside) = (dir.join(TABS), dir.join(ASIDE));
+    if !tabs.exists() {
+        return Ok(());
+    }
+    if aside.exists() {
+        std::fs::remove_dir_all(&tabs)
+    } else {
+        std::fs::rename(&tabs, &aside)
+    }
+    .map_err(|e| CliError::Other(format!("setting the profile's saved tabs aside: {e}")))
+}
+
+/// Put the owner's tabs back once Chrome has quit.
+fn put_tabs_back(dir: &Path) -> Result<(), CliError> {
+    let (tabs, aside) = (dir.join(TABS), dir.join(ASIDE));
+    if !aside.exists() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_dir_all(&tabs);
+    std::fs::rename(&aside, &tabs).map_err(|e| CliError::Other(format!("putting the profile's saved tabs back: {e}")))
 }
 
 /// The window the commands' tabs open in, behind the owner's.
@@ -368,6 +404,12 @@ fn is_browser(pid: u32) -> bool {
 /// quit over the debug port (so it writes its cookies), then SIGTERM, then
 /// SIGKILL. Returns whether anything was running.
 pub fn stop(profile: &Profile) -> Result<bool, CliError> {
+    let stopped = quit(profile)?;
+    put_tabs_back(&profile.dir)?;
+    Ok(stopped)
+}
+
+fn quit(profile: &Profile) -> Result<bool, CliError> {
     let pids = profile_pids(&profile.dir);
     if pids.is_empty() {
         return Ok(false);
@@ -506,6 +548,29 @@ mod tests {
         ]});
         assert_eq!(tab_to_act_in(&targets).as_deref(), Some("C"));
         assert_eq!(tab_to_act_in(&json!({"targetInfos": []})), None);
+    }
+
+    #[test]
+    fn saved_tabs_wait_aside_and_come_back() {
+        let dir = std::env::temp_dir().join(format!("gconsole-tabs-{}", std::process::id()));
+        let tabs = dir.join(TABS);
+        let write = |text: &str| {
+            std::fs::create_dir_all(&tabs).unwrap();
+            std::fs::write(tabs.join("Session_1"), text).unwrap();
+        };
+        let read = || std::fs::read_to_string(tabs.join("Session_1")).unwrap();
+        write("owner");
+        set_tabs_aside(&dir).unwrap();
+        assert!(!tabs.exists());
+        // A run cut short leaves gconsole's own tabs: the owner's stay aside.
+        write("gconsole");
+        set_tabs_aside(&dir).unwrap();
+        write("gconsole");
+        put_tabs_back(&dir).unwrap();
+        assert_eq!(read(), "owner");
+        put_tabs_back(&dir).unwrap();
+        assert_eq!(read(), "owner");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
